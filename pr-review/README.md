@@ -1,0 +1,310 @@
+# pr-review
+
+Intent-aware, static review of pull requests and local changes. Works with Claude Code, Codex CLI and GitHub Copilot CLI.
+
+An intent reviewer and a code reviewer run independently in fresh processes. A blinded judge checks findings, with at most one rebuttal round. A deterministic rule derives dispositions from model judgments; reports remain advisory.
+
+## What code review checks
+
+The code reviewer assesses correctness, security and maintainability. Alongside bugs and regressions, it checks whether the change makes affected artifacts harder to understand, change, diagnose or test. The [maintainability rubric](reference/maintainability.md) defines six concrete checks and the required evidence, with supporting guidance from Google and Martin Fowler.
+
+A `maintainability` finding must connect an introduced or worsened structure to a maintenance task grounded in current needs, demonstrate its cost and suggest a proportionate improvement. Code smells and metrics alone are insufficient. Maintenance cost alone is low impact (optional) or medium impact (should fix when confirmed and introduced); behavioral defects and accepted-rule violations retain their existing types and impact criteria. The judge independently challenges the maintenance scenario and cost. Coverage records the scenarios assessed under the applicable artifact checks.
+
+These checks belong to the existing code review stage. The skill name, two-reviewer structure, intent-first gate and disposition algorithm remain unchanged. An explicitly selected built-in reviewer (`--code-review builtin`) uses its CLI's own checks; normalizing its output does not establish that this rubric was applied.
+
+## What intent review checks
+
+Intent review asks whether the proposed change delivers the accepted requirements, fits the governing decisions, has effective evidence and leaves the documentation accurate. A change can be internally correct while solving the wrong problem, exceeding its agreed scope or relying on an assumption that no longer holds. The code reviewer separately examines correctness, security and maintainability; the intent reviewer follows those issues when they result directly from an intent problem.
+
+The reviewer applies four lenses:
+
+| Lens | Questions and outcomes |
+|---|---|
+| Intent | For each acceptance criterion, is it `met`, `partly-met`, `not-met` or `not-verifiable`, and what evidence supports that status? Does the description match the diff? Behavior outside the agreed requirements is a `scope` finding; materially ambiguous criteria raise a `question`. |
+| Architecture | Does the change conform to relevant accepted decisions (`violation`)? Do their underlying assumptions still hold (`broken-premise`)? Do governing documents disagree (`doc-conflict`)? A significant choice about dependencies, persistence, public interfaces or coupling may raise a `question` when no decision records it. |
+| Evidence | Does each applicable criterion have proof that would detect its failure? Check assertions, negative and boundary cases, and tests removed, weakened or skipped while their requirement remains. Proposals need feasible planned verification; implementations need effective evidence. Missing or ineffective proof is an `evidence-gap`. |
+| Documentation | Do descriptive claims agree with code or verified evidence? Check changed documents and relied-on documents outside the diff. A change that makes a document false introduces `drift`; an already false claim is pre-existing drift. Changed decision records should explain context, decision, consequences, premises and supersession. |
+
+For example, if a criterion requires tenant isolation, a test that only checks a successful response may still pass after removing the tenant filter. The reviewer should name that concrete fault and explain why the assertions would miss it. Test tags, traceability entries and coverage percentages alone do not establish effective proof. This is static reasoning: the pipeline does not execute the mutation or the tests.
+
+Requirements and decisions also receive scrutiny. If a specification would cause harm, or a decision appears outgrown, the reviewer requests a human decision with `needs_decision` rather than automatically demanding conformance. Findings need a source clause, concrete consequence or scenario; personal preferences do not establish defects. Missing specifications alone are a limitation: the reviewer uses available intent and identifies material questions without inventing requirements.
+
+The lenses apply together across documents, specs, implementation, tests and deployment contracts, including their rollout order. Accepted target-branch context governs the assessment; proposed amendments are assessed against lifecycle and approval evidence. Archived or superseded material provides history rather than current obligations.
+
+The judge independently challenges individual findings against repository evidence, including their origin and impact. Acceptance-criteria assessments remain the intent reviewer's assessment and are **not judged**; they are retained in `final.json`. The detailed review instructions are in the [intent reviewer prompt](prompts/intent-reviewer.md), [artifact checks](reference/artifact-checks.md) and [judge prompt](prompts/judge.md).
+
+## How it works
+
+```mermaid
+flowchart TD
+    P["Prepare snapshots: base/ · before/ · head/<br/>diff, discovered docs and specs, --context-source"] --> I["Intent reviewer<br/>is this the right change?"]
+    I --> G{"Introduced, high or critical<br/>scope or broken-premise?"}
+    G -->|some| JG["Judge those findings first"]
+    JG -->|confirmed| X["Stop: resolve intent first<br/>code review skipped, report incomplete"]
+    G -->|none| K((" "))
+    JG -->|none confirmed| K
+    K --> C["Code reviewer<br/>correctness, security, maintainability"]
+    K -.->|"only with --external FILE"| E["Another review you supply<br/>e.g. a /review or Sentinel comment,<br/>converted to findings"]
+    C & E --> J1["Judge, round 1: every finding not judged yet<br/>blinded, shuffled, tries to refute"]
+    J1 -->|uncertain| R["Rebuttal<br/>add evidence or withdraw"]
+    R -->|new evidence| J2["Judge, round 2"]
+    J1 -->|confirmed or refuted| S["Synthesis, in code<br/>coverage check · dispositions · dedupe"]
+    R -->|withdrawn| S
+    J2 --> S
+    X --> S
+    S --> O["report.md and final.json<br/>complete, or incomplete with reasons"]
+```
+
+Every box is a separate agent process with a fresh context, except Prepare and Synthesis, which run in code. Every answer is validated, with at most one format-only repair. By default, a confirmed, introduced, high or critical `scope` or `broken-premise` finding stops the pipeline before code review and leaves the report incomplete. A decision violation alone does not stop it: the decision may need amendment while code defects still matter. `--parallel` starts both reviewers at once instead: faster, but the code review is always paid for. A merged PR is reviewed against its base as it was at the merge.
+
+```mermaid
+flowchart LR
+    F["Judged finding"] --> St{"Status"}
+    St -->|refuted or withdrawn| K["Kept in final.json<br/>for evaluation"]
+    St -->|uncertain| N["Noted"]
+    St -->|confirmed| D{"needs_decision, or<br/>broken-premise, doc-conflict, question?"}
+    D -->|yes| H["Needs a human decision"]
+    D -->|no| Or{"Origin"}
+    Or -->|pre-existing| N
+    Or -->|introduced| Im{"Impact"}
+    Im -->|critical or high| B["Blocking"]
+    Im -->|medium| SF["Should fix"]
+    Im -->|low| OP["Optional"]
+```
+
+The disposition rule is `disposition()` in `scripts/pr_review.py`.
+
+
+## Install and run
+
+Copy the `pr-review` folder from this repository into your personal skills directory, and link it where each CLI looks for skills:
+
+```sh
+cp -r pr-review ~/.agents/skills/pr-review              # Codex reads ~/.agents/skills
+ln -s ~/.agents/skills/pr-review ~/.claude/skills/pr-review   # Claude Code
+```
+
+The skill lives in your personal directory, not in the repository under review, so a pull request cannot change the reviewer's own instructions. Below, `<skill-dir>` is that installed directory, for example `~/.agents/skills/pr-review`. Start a new CLI session if the skill is not discovered.
+
+```sh
+python3 <skill-dir>/scripts/pr_review.py --help
+```
+
+From a repository, invoke `/pr-review` (Claude Code, Copilot CLI), `$pr-review` (Codex), or run the script:
+
+```sh
+python3 <skill-dir>/scripts/pr_review.py 123 --agent codex
+python3 <skill-dir>/scripts/pr_review.py 123 --external sentinel-review.txt   # also judge another review's findings
+python3 <skill-dir>/scripts/pr_review.py 123 --parallel   # both reviewers at once: faster, more tokens
+python3 <skill-dir>/scripts/pr_review.py --base main --committed-only
+python3 <skill-dir>/scripts/pr_review.py --head feature --base main
+python3 <skill-dir>/scripts/pr_review.py --prepare-only --base main
+python3 <skill-dir>/scripts/pr_review.py --agent mock --base main
+```
+
+Without a PR or `--head`, local review includes staged, unstaged and untracked changes. Ignored files are not included. Local refs are used as supplied; refresh them before review when current upstream context is needed. PR mode fetches the target and head, checks their initial consistency, and rechecks the live head before writing the report. For a merged pull request, the base is the target branch as it was at the merge (the merge commit's first parent), because the current tip already contains the change and any later fixes. Pass `--base` to override. Fetches do not import remote tags.
+
+Requirements: Python 3.9+, Git, and one authenticated agent CLI; `gh` is also needed for PRs and posting. `--agent mock` exercises mechanics with canned findings, not a real review.
+
+## Discovering governing context
+
+No repository context maps are required. Discovery starts from target-branch entry points, follows local Markdown links, and inventories text documentation wherever it lives. Repository review checklists (`.agents/instructions/global/61-review.md`, `global/62-review-artifacts.md` and `local/61-review.md`) are always listed first from the target branch, and reviewers must apply them; a pull request cannot change them for its own review. It ranks linked documents and matches affected paths and identifiers, including documents outside the diff that may become stale. The full searchable inventory has no 400-file cutoff. Large documents and unsafe symlinks are disclosed as unread rather than silently interpreted.
+
+OpenSpec is recognized under `openspec/specs/` and active `openspec/changes/`, including nested project roots. Archived directories are excluded from current obligations. Superseded ADRs are historical context only. Missing specs alone is a limitation, not a defect.
+
+Each changed artifact can activate several checks: documentation, proposals, specifications, infrastructure, implementation, tests and governance. Reviewers also check agreement between artifacts. Proposal reviews assess planned proof; implementation reviews assess effective evidence. Repository review checklists, lifecycle and approval rules take precedence over generic criteria. See [artifact checks](reference/artifact-checks.md).
+
+### Referenced repositories
+
+A reviewer who meets a reference to another repository opens it rather than stopping. Before the reviewers start, the pipeline therefore looks for repositories named in the PR description, commit messages, selected governing documents and changed documents, and snapshots up to five of them under `sources/`. Repositories the change itself names (in its description, commits or changed documents) and configured OpenSpec stores rank first, by mentions; repositories that governing documents merely mention fill the remaining places. Code diffs are not counted: hyphenated identifiers such as `docker-compose` are not repository references. Names must contain `-`, `_` or a digit (for a repository that is not checked out, `-` or `_`), so plain words such as `docs` or `private` do not match either.
+
+Every snapshot is temporary: it lives in the work directory and is deleted with the other snapshots after the run (unless `--keep-snapshots`). Your workspace and checkouts are never changed.
+
+Because the PR's own text selects the candidates, only repositories of the reviewed repository's owner are read: the owner of its remote (`--remote`, default `origin`), with SSH and HTTPS forms of one GitHub owner treated as equal. A checkout whose `origin` belongs to another owner, such as a private notes repository, is never read, and without a remote to compare with no repository is added automatically.
+
+A report may be posted on the reviewed repository, so on GitHub each source's visibility is compared with the reviewed repository's (public, then internal, then private). A source more restricted than the reviewed repository is marked in "Review context" ("private repository, check quotes before posting") and in `meta/sources.json` (`visibility`). For a public reviewed repository, internal and private sources are not read automatically; they are listed as unread, and `--context-source` can still add one. If GitHub cannot be asked, or does not return the reviewed repository, sources are read as for a non-public repository and "Review context" says visibility is unknown. Names the change gives that could not be looked up are a limitation.
+
+- **Local checkout.** A git checkout of the same owner beside the reviewed repository (beside the canonical checkout when reviewing a worktree), or under the directories in `PR_REVIEW_CONTEXT_ROOTS` (path-separated), with the mentioned name. The snapshot borrows the checkout's objects read-only, and the remote's default branch (resolved with `git ls-remote --symref`) is fetched into the snapshot, not into the checkout. Its refs, branches and working tree stay as they were. If the fetch fails, the checkout's last fetched `origin/HEAD`, `origin/main` or `origin/master` is used, never a local branch, and "Review context" names the ref. The snapshot keeps only that ref (for example `origin/main`), not the checkout's local branches.
+- **Not checked out.** When the reviewed repository's remote is on GitHub, each mentioned name is looked up directly as a repository of the same owner (`gh api graphql`, 100 names per query, best ranked first). Listing the owner's repositories instead would stop at `gh repo list`'s 1,000-repository cap and silently miss the rest of a large organization. Only names joined with `-` or `_` are looked up; numbers, commit IDs, keys such as `PROJ-6100` or `ADR-059`, and the owner's own name (part of every GitHub URL) are not. Lookups stop once no unchecked name can still take one of the five places, or after 500 names; names the change gives that are left unchecked at that limit are a limitation. A name that is not a repository is ignored. A found one is cloned into the snapshot, using the reviewed repository's remote URL style. The clone is shallow (`--depth 1`) rather than blobless, because reviewers run without network access and a blobless snapshot would fetch file contents while they read it. The current tree is complete; older history is not included.
+
+Network steps never prompt (`GIT_TERMINAL_PROMPT=0`, and SSH runs with `BatchMode=yes` unless `GIT_SSH_COMMAND` is set). They share one time budget of 150 seconds (`PR_REVIEW_CONTEXT_TIMEOUT`), so slow remotes cannot stall the review. Each step gets what is left, and once the budget is spent the remaining repositories are skipped.
+
+A repository the change names that could not be read (a failed snapshot, the spent budget, or the five-repository limit) is a limitation, so an approval says "Limitations apply". One that only governing documents mention is listed under "Review context" instead. The report names the repository but not the error, which can contain local paths; the raw errors are in `final.json` as `context_errors`. Credentials embedded in remote URLs (`https://user:token@…`) are removed before any URL or error is recorded, and from each clone's `origin`. "Review context" likewise shows each read repository's name, ref and commit only; the local path stays in `meta/sources.json`, so a posted report does not reveal the workspace layout.
+
+An OpenSpec store or reference named in `openspec/config.yaml` is selected the same way when a repository of that name exists. Each automatic source is recorded in `meta/sources.json` with `"auto": true`, its ref and commit, and appears under "Review context" in the report. `--no-auto-context` disables this; an explicit `--context-source` always wins for its name.
+
+Other external links are inventoried, not fetched or executed. Supply a repository at an explicit revision:
+
+```sh
+python3 <skill-dir>/scripts/pr_review.py 123 --context-source billing=/absolute/billing-service@origin/main
+```
+
+The revision resolves to a commit and is copied under `sources/`; `final.json` records its identity. For OpenSpec store-only projects, supply the configured store name. Store routing follows OpenSpec's own root resolution: a `store:` line in `openspec/config.yaml` (or the `config.yml` alias) applies only when that `openspec/` directory has neither `specs/` nor `changes/`, even an archive-only one; otherwise OpenSpec uses the project's own folders and ignores the line. A missing store that applies makes the review incomplete. Stores listed under `references:` are read-only upstream context: a missing one is reported as a warning and does not block the review. Other unavailable governing links are recorded by the reviewers in `missing_context` and reported as limitations. Machine-wide default stores are never selected implicitly. Context selection and source status still require judgment: filenames and document agreement are not proof of correctness or approval.
+
+## Output and completion
+
+`report.md` is the single author-facing summary: approval recommendation, counts after verification and deduplication, actionable findings and material limitations. Each finding gives its location, problem, concrete consequence or source clause, and suggested fix or decision. There is no word limit or separate detailed Markdown report. Coverage tables, AC assessments, stage summaries, routine static-review exclusions, model settings and rejected findings remain in `final.json` for investigation and evaluation. The report states once that tests were not run. Under "Limitations" it lists incomplete reasons and the gaps reviewers judged around; under "Review context" it lists notes such as a draft PR or the automatically added repositories. A decision is written so that someone who has not read the code can make it: the header is the question to answer ("Decide: Should … ?"), followed by the location and kind (`question`, `doc conflict`, `broken premise` or the original type), one sentence on why it matters, and two or three numbered options with the reviewer's recommendation. The supporting evidence is folded under "Why this needs a decision". Reviewers must supply this as the finding's `decision` field (`question`, `options`, `recommended`); an answer without it gets the usual format-repair pass.
+
+Like a human reviewer, a reviewer judges the change on the evidence available. Unavailable governing context (`missing_context`) and checks the reviewer could not establish (`not-checked` coverage) are limitations, not incompleteness: most gaps leave the conclusions intact. When a gap could hide a high or critical problem, the reviewer reports a `question` finding with that impact, and the judge verifies it like any other finding. A confirmed one needs a decision; an unverified one is a serious concern. Either holds approval, so only material gaps do. An approval reached with limitations says so in the headline ("Limitations apply; see below."), so the gaps cannot be missed.
+
+Before version 1.3, every missing source and `not-checked` check made the review incomplete. Since version 1.3 the review stays complete and the gap is reported, because in practice almost every run was incomplete and could never recommend approval, even when the gap was immaterial.
+
+| Result | Recommendation |
+|---|---|
+| Confirmed blockers (with or without decisions) | Changes requested; decisions are named too |
+| Human decision required | Approval pending |
+| Incomplete review or unverified high/critical concern | Approval pending; confirmed blockers still require changes |
+| Only one review lens selected (`--only`) | Approval pending for the whole PR; completion applies to the selected lens |
+| Medium-impact issues, possibly with nits | Can be approved with nonblocking issues |
+| Only low-impact nits | Can be approved: only optional nits |
+| No blocking issues | Can be approved |
+| Any approval above, with limitations | The approval, followed by "Limitations apply; see below." |
+
+An incomplete review (failed stages, a changed PR head, nonexistent cited sources or a missing store) prefixes its headline with "Review incomplete.", in `report.md` and in `final.json` alike.
+
+The existing disposition rule is unchanged: confirmed introduced high/critical findings block; medium-impact findings are "should fix" and remain distinct from optional nits. Pre-existing and uncertain findings are labelled notes. Counts exclude refuted/withdrawn findings and collapse duplicates; they include all nits even when only the first five are displayed, with the omission stated. The recommendation is advisory, not a submitted GitHub verdict, and does not certify tests or other repository merge requirements.
+
+Reviewer prompts carry an output contract: the exact finding fields and allowed values, the activated check IDs to use for coverage, one exact file per cited source, and what counts as missing context (unavailable documents, not approval status or ticket discussions). When an answer contains the stage's JSON but breaks the contract, the same agent gets one format-only repair pass listing every problem, recorded in `final.json`. Output without the stage's JSON, such as a CLI error, is never repaired, so a review cannot be invented from nothing.
+
+Each run prints `WORKDIR <path>` and `REPORT <path>`. The workspace retains:
+
+| File | Purpose |
+|---|---|
+| `report.md` | Concise author-facing recommendation, counts, findings and limitations |
+| `final.json` | Full findings and stage results, `approval_recommendation` and `finding_counts`, completion (`complete`, `incomplete_reasons`), `limitations`, coverage, sources, immutable commits, head freshness, skill digest, CLI versions and configured model overrides. `approval_recommendation` is the only headline; consumers should not derive another one |
+| `meta/discovery.json`, `meta/context-start.md` | Document inventory, ranked reading order, missing/external links and excluded history |
+| `meta/preparation.json` | Pinned revision identities and governing context already known to be unavailable |
+| `meta/artifacts.json`, `meta/files-index.txt` | Composable artifact classifications and complete target file inventory |
+| `meta/sources.json`, `sources/` | Explicit and automatic external source identities (path, ref, commit) and pinned snapshots |
+| `base/`, `before/`, `head/` | Current target policy, merge-base behavior, and proposed state (deleted after the run unless `--keep-snapshots`) |
+| `templates/`, `runner/`, `prompts/`, `inputs/`, `out/`, `parsed/`, `status.txt` | Pinned prompts and adapter, stage inputs, responses and progress |
+
+The source checkout, index, local branches and worktree registrations remain intact. Independent review clones share the source object database read-only, so retain the source repository and its objects for later history inspection. After the run, the `base/`, `before/`, `head/` and `sources/` checkouts are deleted; `meta/`, the prompts, stage outputs, `report.md` and `final.json` stay. Pass `--keep-snapshots` to keep the checkouts, for example to inspect evidence. `--prepare-only` always keeps them. Delete old work directories under `$PR_REVIEW_WORKDIR` (default: the system temp directory's `pr-review/`) when you no longer need their reports.
+
+Exit codes: `0` means a complete advisory report (which may contain blocking findings), preparation completed, or approved posting succeeded; `2` means a partial report with incomplete review; `1` means an execution failure. Missing/failed reviewers, malformed responses, omitted required checks from either selected reviewer, cited governing sources that do not exist, an unavailable OpenSpec store for a store-only project, failed judges (the report states how many findings were not judged) and changed PR heads make the review incomplete and cannot yield an approval. Each selected reviewer supplies its own artifact and cross-artifact coverage; another reviewer or a normalized external review cannot fill its omissions. No findings is not proof of no defects.
+
+## Review engines and controls
+
+`--code-review own` is the default. `auto` currently means the same. Explicit `builtin` tries Codex's reviewer against the pinned base, normalizes output and falls back with a note on failure. Claude's installed `/code-review` plugin is PR-oriented and is not used as a local snapshot adapter. Built-in adapters must be validated with controlled fixtures before enabling them automatically.
+
+Use `--intent-agent`, `--code-agent`, `--judge-agent`, `--only`, `--parallel`, `--external`, `--rounds`, `--judge-batch` and `--timeout` to select stages and bounds. A different judge model is an experiment to measure, not a guarantee of independence.
+
+Environment defaults: `PR_REVIEW_AGENT`, `PR_REVIEW_CODE_REVIEW`, `PR_REVIEW_TIMEOUT`, `PR_REVIEW_JUDGE_BATCH`, `PR_REVIEW_WORKDIR`. Model overrides: `PR_REVIEW_CLAUDE_MODEL`, `PR_REVIEW_CODEX_MODEL`, `PR_REVIEW_COPILOT_MODEL`. Effort overrides: `PR_REVIEW_CLAUDE_EFFORT`, `PR_REVIEW_CODEX_EFFORT`, `PR_REVIEW_COPILOT_EFFORT` (a lowercase level the CLI accepts, such as `medium`; passed as `--effort`, `model_reasoning_effort` and `--reasoning-effort`). Codex stages ignore user config, so set its model and effort here rather than in `~/.codex/config.toml`. `final.json` records each CLI's model and effort. `PR_REVIEW_<CLI>_ARGS` replaces that CLI's permission arguments entirely but keeps the model and effort overrides; use only for a deliberately controlled adapter configuration. Arguments may contain sensitive settings and are not recorded.
+
+Codex stages ignore user config/rules, use a read-only sandbox and request high reasoning effort unless `PR_REVIEW_CODEX_EFFORT` says otherwise. Claude stages use allowed read tools with MCP disabled; writes, `Agent`, `Skill` and Claude Code's own `ReportFindings` tool are blocked, because a reviewer that reports through that tool skips the JSON answer the pipeline parses. Copilot disables custom instructions and built-in MCP servers and denies writes. Claude and Copilot reviewers may run only `grep`, `ls`, `cat`, `head`, `tail`, `wc` and `runner/git-ro.sh`: a git wrapper limited to history commands that refuses options writing files or running programs (`--output`, external diff, textconv). It works only on the review snapshots (`-C base`, `head`, `before` or `sources/<name>`) and points git at the snapshot's own `.git`, so a repository planted inside the PR's files is never used. Plain `git` and `rg` (`--pre` runs a program) are not allowed; custom server permissions depend on the CLI. CLI permissions vary in strength and version; prompts alone do not enforce isolation. Some CLIs may still load instruction files while reading snapshots. The judge cannot recover findings a reviewer never produced.
+
+## Headless and sandboxed hosts
+
+The host session needs to be able to:
+
+- run `python3` from the skill directory
+- reach GitHub (`gh`, `git fetch`, and for referenced repositories also `git ls-remote` and `git clone`)
+- read the checkouts beside the reviewed repository, or under `PR_REVIEW_CONTEXT_ROOTS`, for referenced repositories
+- write the work directory and the repository's `.git`
+
+`--no-auto-context` removes the referenced-repository requirements.
+
+Each stage then starts its own CLI process with read-only permissions. These setups were verified on 2026-11-04 with Claude Code 2.1.318, Codex CLI 0.166.0 and Copilot CLI 1.0.105:
+
+| Host | Works with | Fails without it |
+|---|---|---|
+| `claude -p` | `--allowedTools Bash Read` | Shell commands need approval that a headless session cannot give. |
+| `copilot -p` | Shell permission for the launch commands (for example `--allow-tool 'shell(python3)'`, plus `nohup`, `mktemp`, `cat`, `tail` and `sleep`) **and** `--add-dir <skill-dir>` | Copilot's path check blocks the skill's script even when the shell command is allowed. |
+| `codex exec` with `--agent codex` | `--sandbox danger-full-access` | The default `workspace-write` sandbox blocks network and `.git` writes. Even with network, `.git` and `~/.codex` made writable, nested `codex exec` stages cannot start inside it (app-server socket error). |
+
+A host that cannot start the pipeline reports the denied step and stops. It does not review the change itself.
+
+Results differ between CLIs. In the trial on one merged PR with a known defect, the Codex reviewers found the defect in all three runs. The Claude and Copilot reviewers missed it in every run, while agreeing with Codex on the documentation and decision findings. Choose the code reviewer deliberately, for example `--code-agent codex`, and treat one PR as anecdote, not accuracy.
+
+## Posting
+
+Present the exact report that would be posted, then obtain approval under the host workspace's rules. Posting is separate from reviewing:
+
+```sh
+python3 <skill-dir>/scripts/pr_review.py --post-report /path/report.md --approved-head <full-reviewed-SHA>
+```
+
+This checks report integrity, completeness, repository identity and current PR head without rerunning reviewers. It posts the whole report as one review comment, not inline comments. An incomplete report, such as one stopped by the intent gate, is refused unless `--allow-incomplete` is added after the user approved posting it with its incomplete headline. No approval or merge verdict is submitted. A report exceeding GitHub's comment limit is rejected rather than silently shortened. For approval of selected findings only, use the host's GitHub tools to submit exactly that subset.
+
+## Validation and evaluation
+
+Testing happens at three levels, from cheapest to most expensive. Run the first two levels for every change. Run the third after changes to the prompts, `agent.sh`, output validation or completion rules. Documentation-only changes do not need a live run. Record what you ran in the pull request description, with each run's `skill_digest` from `final.json`.
+
+### 1. Mock run and preparation (no tokens)
+
+```sh
+bash -n <skill-dir>/scripts/*.sh
+# From the repository under review: the whole pipeline with canned findings, no agents
+python3 <skill-dir>/scripts/pr_review.py --agent mock --base main --workdir /tmp/pr-review-mock
+# Real fetch, snapshots, discovery and store routing, no agents
+python3 <skill-dir>/scripts/pr_review.py <merged-PR> --agent mock --prepare-only --workdir /tmp/pr-review-check
+```
+
+The mock run exercises every stage, validation and report rendering, including decisions. In the `--prepare-only` output, check `meta/preparation.json`:
+
+- `base_sha` is the base you expect. For a merged PR, that is the merge commit's first parent.
+- `missing_context` and `warnings` show nothing unexpected.
+
+Mock runs do not establish real-world review accuracy.
+
+### 2. Adapter smoke test (a few tokens per CLI)
+
+Check that each CLI answers through the adapter with the intended model and effort:
+
+```sh
+d=$(mktemp -d); echo 'Reply with exactly the word: pong' > "$d/prompt.md"
+PR_REVIEW_CODEX_MODEL=gpt-6.1-sol PR_REVIEW_CODEX_EFFORT=medium \
+  bash <skill-dir>/scripts/agent.sh prompt codex "$d" "$d/prompt.md" "$d/out.txt" && cat "$d/out.txt"
+```
+
+Repeat with `claude` and `copilot` and their `PR_REVIEW_<CLI>_MODEL` and `PR_REVIEW_<CLI>_EFFORT` variables. Codex logs its model and effort in `out.txt.log`. Copilot's output must be the answer alone.
+
+### 3. Real-PR trial (several reviews)
+
+1. **Choose a merged PR with a known defect.** Pick one that a later PR fixed, and write the defect down before running anything, so the reference can't drift to fit the results.
+2. **Run the pipeline once per CLI.** Run them in parallel, each with its own work directory and an explicit model and effort:
+
+   ```sh
+   PR_REVIEW_CODEX_MODEL=gpt-6.1-sol PR_REVIEW_CODEX_EFFORT=medium \
+     python3 <skill-dir>/scripts/pr_review.py <PR> --agent codex --workdir /tmp/trial/codex
+   ```
+
+3. **Optionally, start the skill from each CLI in headless mode** (see [Headless and sandboxed hosts](#headless-and-sandboxed-hosts)). This checks that the CLI triggers the skill, runs it in the background, polls, presents the report as SKILL.md says, and posts nothing.
+4. **Compare `final.json` across runs.** For each run, look at:
+   - **Incomplete reasons and limitations:** `incomplete_reasons` lists what stopped a complete review, such as a failed stage or unknown check names; `limitations` lists gaps judged around, such as an unread referenced repository (`context_errors` gives the cause). Separate real gaps from causes in the tool, such as pipeline files cited as sources.
+   - **Stages:** failed stages, and format repairs (listed in `warnings`).
+   - **Findings:** the confirmed findings, and whether the reference defect was found.
+5. **Confirm the run changed nothing.** `git status`, `git show-ref` and `git worktree list` in the checkout should show no change apart from fetched remote-tracking refs, and the PR should have no new comments. Checkouts of referenced repositories should be unchanged too.
+
+Results differ between CLIs. One PR is a smoke test, not an accuracy measurement.
+
+### Accuracy benchmark
+
+```sh
+python3 <skill-dir>/scripts/benchmark.py /path/adjudications.json
+```
+
+See [benchmark format](examples/benchmark.example.json) for human-labeled historical comparisons. Measure these on 10–20 known PRs, changing one variable at a time:
+
+- precision and recall
+- false positives
+- true findings rejected by the judge
+- latency and cost
+
+Do not fabricate ground truth or infer it from another model's agreement.
+
+`precision` stays unset while any candidate lacks an assessment; `precision_after_judge` stays unset while any confirmed candidate lacks one. The `*_on_adjudicated` fields describe only the assessed subset. They are not whole-review accuracy. Set the manifest's `adjudication_kind` to `model` or `mixed` for source-checked model assessments; these results remain provisional even when every candidate is assessed. The default, `human`, preserves existing manifests.
+
+Keep original labels and reports when challenging a benchmark result. Compare each labelled defect with the pinned pre-change revision: an existing audit issue is different from an introduced regression. Record origin disputes separately instead of silently removing labels. Assess unmatched findings against source, and record duplicates separately from false claims. Use dev cases for changes and retests; reserve holdout cases for a later, fixed configuration.
+
+The pipeline executes no repository tests, builds or infrastructure. Test effectiveness is reasoned unless independent execution evidence is supplied. Validation and deployment remain separate activities.
+
+### Stage models and effort
+
+Another pipeline or script can run this one with `--review-model MODEL`, `--judge-model MODEL` and `--effort LEVEL`. Explicit stage model settings override `PR_REVIEW_<CLI>_MODEL`; explicit effort overrides per-CLI effort. Rebuttals use the review model. Results include stage settings and base/head tree identities for comparing independently captured snapshots. `models.py` resolves family names from supplied catalogs (or Codex's local cache); it refuses unavailable families rather than substituting them.
+
+### Calibrating repository review rules
+
+For a consequential local rule, benchmark a known violation, a permitted alternative and an unrelated change on pinned revisions. Label the expected defect only in the first case. Compare findings for that specific rule across all three, and record unrelated valid findings separately. When comparing against the coding agent’s own review, run each independently before judging their findings together.
+
+To recheck a prior finding after a fix, supply its report with --external on the new revision. Check the original trigger and affected caller against the new head. A refutation on the new revision can support closure when the changed code addresses that trigger. An omitted or unverified finding is insufficient evidence of resolution.

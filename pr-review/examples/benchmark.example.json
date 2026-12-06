@@ -1,0 +1,13 @@
+{
+  "description": "Replace with 10-20 historical cases and independent human labels. Report paths are relative to this file. Compare separate manifests for each configuration on the same cases.",
+  "cases": [
+    {
+      "report": "reviews/example/final.json",
+      "expected_defects": ["known-regression-1"],
+      "judgments": {
+        "code:C1": {"correct": true, "defect": "known-regression-1"},
+        "intent:I1": {"correct": false}
+      }
+    }
+  ]
+}

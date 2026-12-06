@@ -1,0 +1,18 @@
+policy:
+  allow_implicit_invocation: false
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+interface:
+  display_name: pr review
+  short_description: Intent-aware review of a pull request or of local changes, with
+    independent reviewers and a blinded judge, each in a fresh agent process. Checks
+    intent, architecture, evidence and documentation alongside correctness, security
+    and maintainability. Use when the user explicitly asks for /pr-review or $pr-review.
+    With a PR number
+    or URL it reviews that PR; without one it reviews the local working tree, including
+    uncommitted changes, against the default branch.
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
