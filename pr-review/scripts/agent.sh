@@ -98,7 +98,7 @@ case "$mode:$agent" in
       ${perm[@]+"${perm[@]}"} ${tune[@]+"${tune[@]}"} > "$out"
     ;;
   prompt:mock)
-    python3 "$here/mock_agent.py" "$arg" > "$out"
+    "${PR_REVIEW_PYTHON:-python3}" "$here/mock_agent.py" "$arg" > "$out"
     ;;
 
   review:claude)

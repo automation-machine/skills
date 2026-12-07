@@ -32,6 +32,20 @@ PROMPTS = SKILL_DIR / "prompts"
 PROTOCOL = SKILL_DIR / "reference" / "protocol.md"
 AGENT_SH = SKILL_DIR / "scripts" / "agent.sh"
 
+
+def review_bash() -> str:
+    if os.name != "nt":
+        return "bash"
+    git = shutil.which("git.exe")
+    if git:
+        # PowerShell typically finds cmd/git.exe, while Git Bash finds mingw64/bin/git.exe.
+        for root in Path(git).resolve().parents[1:3]:
+            bash = root / "bin" / "bash.exe"
+            if bash.is_file():
+                return str(bash)
+    raise OSError("Git Bash is required on Windows. Put Git for Windows on PATH.")
+
+
 AGENTS = ("claude", "codex", "copilot")
 BUILTIN_REVIEW = {"claude": "Claude Code /code-review", "codex": "codex exec review", "mock": "mock built-in review"}
 
@@ -742,7 +756,9 @@ def prepare(ws: Workspace, args: argparse.Namespace) -> None:
     meta.mkdir(parents=True)
     ws.skill_version = skill_digest()
     shutil.copytree(PROMPTS, ws.dir / 'templates')
-    write(ws.dir / 'runner' / 'agent.sh', AGENT_SH.read_text())
+    runner_script = ws.dir / 'runner' / 'agent.sh'
+    runner_script.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(AGENT_SH, runner_script)
     shutil.copy(SKILL_DIR / 'scripts' / 'git-ro.sh', ws.dir / 'runner' / 'git-ro.sh')
     write(ws.dir / 'runner' / 'mock_agent.py', (SKILL_DIR / 'scripts' / 'mock_agent.py').read_text())
 
@@ -849,11 +865,17 @@ class Runner:
     def agent_sh(self, stage: str, mode: str, agent: str, cwd: Path, arg: str, out: Path) -> int | None:
         """Run agent.sh; return its exit code, or None on timeout. Failures are recorded as events."""
         try:
-            result = subprocess.run(["bash", str(self.ws.dir / 'runner' / 'agent.sh'), mode, agent, str(cwd), arg, str(out)],
+            if mode == "prompt":
+                arg = Path(arg).as_posix()
+            result = subprocess.run([review_bash(), (self.ws.dir / 'runner' / 'agent.sh').as_posix(),
+                                     mode, agent, cwd.as_posix(), arg, out.as_posix()],
                                     timeout=self.timeout, capture_output=True, text=True,
-                                    env={**os.environ, "PR_REVIEW_STAGE": stage})
+                                    env={**os.environ, "PR_REVIEW_STAGE": stage, "PR_REVIEW_PYTHON": sys.executable})
         except subprocess.TimeoutExpired:
             self.status(f"{stage}: FAILED (timeout after {self.timeout}s)")
+            return None
+        except OSError as error:
+            self.status(f"{stage}: FAILED ({error})")
             return None
         if result.returncode not in (0, 3):
             self.status(f"{stage}: FAILED (exit {result.returncode}) {result.stderr.strip()[:300]}")
@@ -1457,9 +1479,12 @@ def cli_versions(agents: set[str]) -> dict[str, str]:
     versions = {}
     for agent in sorted(a for a in agents if a != "mock" and shutil.which(a)):
         try:
-            out = subprocess.run([agent, "--version"], capture_output=True, text=True, timeout=30)
+            command = [agent, "--version"]
+            if os.name == "nt":
+                command = [review_bash(), "-c", 'exec "$@"', "pr-review", *command]
+            out = subprocess.run(command, capture_output=True, text=True, timeout=30)
             versions[agent] = ((out.stdout or out.stderr).strip().splitlines() or ["unknown"])[0][:80]
-        except subprocess.SubprocessError:
+        except (OSError, subprocess.SubprocessError):
             versions[agent] = "unknown"
     return versions
 

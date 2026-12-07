@@ -214,6 +214,8 @@ Each stage then starts its own CLI process with read-only permissions. These set
 
 A host that cannot start the pipeline reports the denied step and stops. It does not review the change itself.
 
+On Windows, run the Python launcher from the repository root in PowerShell or Git Bash. Use a Windows Python installation and put Git for Windows on `PATH`. The launcher selects the Bash installed alongside Git, even when Windows also provides a WSL Bash shim. The reviewer CLI must be available to Git Bash. The headless reviewer still needs read access to the review snapshot under its configured sandbox. If that access is denied, check the per-stage log and the host sandbox setup before retrying.
+
 Results differ between CLIs. In the trial on one merged PR with a known defect, the Codex reviewers found the defect in all three runs. The Claude and Copilot reviewers missed it in every run, while agreeing with Codex on the documentation and decision findings. Choose the code reviewer deliberately, for example `--code-agent codex`, and treat one PR as anecdote, not accuracy.
 
 ## Posting
