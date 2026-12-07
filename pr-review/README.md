@@ -216,6 +216,18 @@ A host that cannot start the pipeline reports the denied step and stops. It does
 
 On Windows, run the Python launcher from the repository root in PowerShell or Git Bash. Use a Windows Python installation and put Git for Windows on `PATH`. The launcher selects the Bash installed alongside Git, even when Windows also provides a WSL Bash shim. The reviewer CLI must be available to Git Bash. The headless reviewer still needs read access to the review snapshot under its configured sandbox. If that access is denied, check the per-stage log and the host sandbox setup before retrying.
 
+On an [MXC-compatible Windows host](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility), use MXC if the legacy sandbox denies access to the review snapshot. This PowerShell example selects MXC for one review and keeps the Codex reviewers read-only. Replace `294` with the PR number and adjust the skill path if needed.
+
+```powershell
+$previousReviewArgs = $env:PR_REVIEW_CODEX_ARGS
+try {
+    $env:PR_REVIEW_CODEX_ARGS = '--ignore-user-config --ignore-rules --ephemeral -c sandbox_mode="read-only" -c windows.sandbox="mxc" -c approval_policy="never"'
+    python "$HOME/.agents/skills/pr-review/scripts/pr_review.py" 294 --agent codex
+} finally {
+    $env:PR_REVIEW_CODEX_ARGS = $previousReviewArgs
+}
+```
+
 Results differ between CLIs. In the trial on one merged PR with a known defect, the Codex reviewers found the defect in all three runs. The Claude and Copilot reviewers missed it in every run, while agreeing with Codex on the documentation and decision findings. Choose the code reviewer deliberately, for example `--code-agent codex`, and treat one PR as anecdote, not accuracy.
 
 ## Posting
