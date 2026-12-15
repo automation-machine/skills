@@ -15,7 +15,7 @@ The findings to judge are in `{{INPUT}}`.
    - `evidence-gap`: look for tests the finding missed, or show that the named test would fail on the relevant fault.
    - `drift`, `broken-premise`: verify the behavior yourself.
    - `doc-conflict`: does one document supersede the other, or do they address different cases?
-   - `question`: is it a real open question that matters, or answerable from the repository?
+   - `question`: try to answer the question yourself from `head/`, `base/`, `before/` and `sources/`. If the workspace answers it and the answer removes the concern, refute it and give the answer with its location. Confirm only a question that matters and stays open after your search, or a choice only a human can make. For any decision, say in your verdict `reason`, separate from the finding's `decision.reason`, whether its recommendation follows from the evidence.
 3. Check the origin: introduced by this PR, or pre-existing?
 4. Check the impact against the protocol's definitions. Reviewers tend to overstate impact; lower it when the definition does not clearly fit.
 

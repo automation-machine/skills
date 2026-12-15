@@ -1,7 +1,7 @@
 ---
 name: pr-review
 metadata:
-  version: "1.6.0"
+  version: "1.7.0"
   category: Coding
 description: Intent-aware review of a pull request or of local changes, with independent reviewers and a blinded judge, each in a fresh agent process. Checks intent, architecture, evidence and documentation alongside correctness, security and maintainability. Use when the user explicitly asks for /pr-review or $pr-review. With a PR number or URL it reviews that PR; without one it reviews the local working tree, including uncommitted changes, against the default branch.
 ---
@@ -55,7 +55,7 @@ Repositories that the change's description, commits or documents name are added 
 
 ## Present the result
 
-Present `report.md` as the author-facing review: approval recommendation, finding counts, then what to fix and why, grouped by decisions needed, blockers, nonblocking issues and optional nits. Keep incomplete status, serious unverified concerns and limitations visible. Nits never block approval, and missing context alone does not make a review incomplete: reviewers judge with the evidence they have and raise a high-impact question when a gap could hide a serious problem. An approval with limitations says "Limitations apply"; present those limitations with it. Present each decision as the report does: the question to answer, why it matters in one sentence, and the numbered options with the recommendation. Leave the folded "Why this needs a decision" detail out unless the user asks. The recommendation is advisory; posting an approval is a separate action requiring the host workspace's approval workflow.
+Present `report.md` as the author-facing review: approval recommendation, finding counts, then what to fix and why, grouped by decisions needed, blockers, nonblocking issues and optional nits. Keep incomplete status, serious unverified concerns and limitations visible. Nits never block approval, and missing context alone does not make a review incomplete: reviewers judge with the evidence they have and raise a high-impact question when a gap could hide a serious problem. An approval with limitations says "Limitations apply"; present those limitations with it. Present each decision as the report does: the question to answer, why it matters in one sentence, and the numbered options with their pros and cons, and the recommendation with its reason. Leave the folded "Why this needs a decision" detail out unless the user asks. The recommendation is advisory; posting an approval is a separate action requiring the host workspace's approval workflow.
 
 The report already contains the concise result. Present it once, without adding stage summaries, artifact-check tables or an audit narrative. Full coverage, sources, AC assessments and rejected findings stay in `final.json`. Give the paths to both files for local use; local artifact paths are not part of the proposed GitHub comment. Static review does not execute tests, builds or infrastructure. Missing specs alone is not a finding.
 

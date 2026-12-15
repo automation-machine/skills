@@ -1018,18 +1018,25 @@ def validation_errors(data: dict | None, key: str, stage: str) -> list[str]:
 
 
 def decision_errors(decision) -> list[str]:
-    """A decision finding must say what to decide: one plain question and its realistic answers."""
+    """A decision finding must say what to decide: one plain question, its realistic answers and a recommendation."""
     if not isinstance(decision, dict):
-        return ["decision must be an object with question, options and recommended"]
+        return ["decision must be an object with question, options, recommended and reason"]
     errors = []
     question, options, recommended = decision.get('question'), decision.get('options'), decision.get('recommended')
     if not (isinstance(question, str) and question.strip().endswith('?')):
         errors.append("decision.question must be one plain question ending with '?'")
-    if not (isinstance(options, list) and 2 <= len(options) <= 3 and all(isinstance(o, str) and o.strip() for o in options)):
-        errors.append("decision.options must list 2-3 non-empty answers")
+    if not (isinstance(options, list) and 2 <= len(options) <= 3 and all(valid_option(o) for o in options)):
+        errors.append("decision.options must list 2-3 answers, each an object with non-empty option, pros and cons")
     elif recommended is not None and not (isinstance(recommended, int) and 1 <= recommended <= len(options)):
         errors.append("decision.recommended must be the 1-based number of an option, or null")
+    if not (isinstance(decision.get('reason'), str) and decision['reason'].strip()):
+        errors.append("decision.reason must say why the recommended option wins, or why the evidence favors none")
     return errors
+
+
+def valid_option(option) -> bool:
+    return isinstance(option, dict) and all(isinstance(option.get(k), str) and option[k].strip()
+                                            for k in ('option', 'pros', 'cons'))
 
 
 def first_error_line(text: str) -> str:
@@ -1206,13 +1213,21 @@ def render_decision(f: dict, labels: list[str]) -> str:
     decision = f.get('decision') if isinstance(f.get('decision'), dict) else {}
     claim = str(f.get('claim', '')).strip()
     question = str(decision.get('question') or claim).strip()
-    options = [str(o).strip() for o in decision.get('options') or [] if str(o).strip()]
+    options = [o if isinstance(o, dict) else {'option': o} for o in decision.get('options') or []]
+    options = [o for o in options if str(o.get('option') or '').strip()]
     recommended = decision.get('recommended')
+    reason = str(decision.get('reason') or '').strip()
     lines = [f"### Decide: {question}", '', f"`{location(f)}` ({', '.join(labels)})", '']
     if claim and claim != question:
         lines += [claim, '']
     if options:
-        lines += [f"{n}. {o}" + (' (recommended)' if n == recommended else '') for n, o in enumerate(options, 1)] + ['']
+        for n, o in enumerate(options, 1):
+            lines.append(f"{n}. {str(o['option']).strip()}" + (' (recommended)' if n == recommended else ''))
+            lines += [f"   - {label}: {str(o[key]).strip()}" for key, label in (('pros', 'Pros'), ('cons', 'Cons'))
+                      if str(o.get(key) or '').strip()]
+        lines.append('')
+        if reason:
+            lines += [('Recommendation: ' if recommended else 'No recommendation: ') + reason, '']
     elif f.get('resolution'):
         lines += [str(f['resolution']).strip(), '']
     detail = [str(f.get('evidence') or '').strip(), ''] + source_line(f)

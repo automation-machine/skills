@@ -18,6 +18,6 @@ The pipeline validates your JSON block against these rules. An entry that breaks
 - ticket or chat discussions
 - runtime state
 
-Missing context is reported as a limitation; it does not stop the review. Judge the change on the evidence you have, as an experienced reviewer would: most gaps leave your conclusions intact. When a gap could hide a high or critical problem in this change, also report a `question` finding with that impact, stating the concrete risk and what would settle it. That finding holds approval until someone checks it, so do not raise one for low or medium risks.
+Missing context is reported as a limitation; it does not stop the review. Judge the change on the evidence you have, as an experienced reviewer would: most gaps leave your conclusions intact. When a gap could hide a high or critical problem in this change, also report a `question` finding with that impact, stating the concrete risk, where you looked and what would settle it. That finding holds approval until someone checks it, so do not raise one for low or medium risks.
 
 Where approval matters, record it as an uncertainty in a finding (`question`, or `needs_decision: true`). Record unverified runtime behavior in `not_checked`.

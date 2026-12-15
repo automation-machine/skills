@@ -74,6 +74,32 @@ flowchart LR
 
 The disposition rule is `disposition()` in `scripts/pr_review.py`.
 
+### Open questions and decisions
+
+A question reaches the author only when the review workspace cannot answer it. Both the reviewer and the judge first try to answer it from the snapshots, and a question that survives is presented as a decision with options, trade-offs and a recommendation.
+
+```mermaid
+flowchart TD
+    U["Reviewer has an uncertainty or<br/>a choice to raise"] --> L["Search the workspace first<br/>head/ · base/ · before/ · sources/<br/>and their git history"]
+    L -->|answered: shows a problem| T["Report a finding of the matching type<br/>bug, violation, drift, ..."]
+    L -->|answered: no problem| D0["Drop it"]
+    L -->|"fact the workspace cannot settle,<br/>or a choice only a human can make"| Q["question finding with a decision:<br/>question · 2-3 options with pros and cons<br/>· recommended option or null · reason"]
+    Q --> V{"Answer passes<br/>validation?"}
+    V -->|no| RP["One format-only repair<br/>by the same agent"]
+    RP -->|still invalid| FL["Stage failed<br/>review incomplete"]
+    RP -->|valid| J
+    V -->|yes| J["Judge tries to answer it<br/>from the workspace"]
+    J -->|workspace answers it| RF["Refuted, with the answer and its location<br/>kept in final.json only"]
+    J -->|"stays open, or a human choice"| CF["Confirmed: needs a human decision<br/>Approval pending"]
+    J -->|uncertain| RB["Rebuttal, then judge round 2"]
+    RB -->|confirmed| CF
+    RB -->|refuted or withdrawn| RF
+    RB -->|still uncertain| UN["Noted as unverified<br/>high or critical holds approval:<br/>verify the serious concern"]
+    CF --> R["report.md: Decide: question?<br/>numbered options with pros and cons<br/>Recommendation: reason<br/>evidence folded under Why this needs a decision"]
+```
+
+The rules are in [finding format](prompts/finding-format.md) (what to ask and how), the [judge prompt](prompts/judge.md) (answering the question before confirming it), `decision_errors()` (validation) and `render_decision()` (report layout) in `scripts/pr_review.py`.
+
 
 ## Install and run
 
@@ -143,7 +169,7 @@ The revision resolves to a commit and is copied under `sources/`; `final.json` r
 
 ## Output and completion
 
-`report.md` is the single author-facing summary: approval recommendation, counts after verification and deduplication, actionable findings and material limitations. Each finding gives its location, problem, concrete consequence or source clause, and suggested fix or decision. There is no word limit or separate detailed Markdown report. Coverage tables, AC assessments, stage summaries, routine static-review exclusions, model settings and rejected findings remain in `final.json` for investigation and evaluation. The report states once that tests were not run. Under "Limitations" it lists incomplete reasons and the gaps reviewers judged around; under "Review context" it lists notes such as a draft PR or the automatically added repositories. A decision is written so that someone who has not read the code can make it: the header is the question to answer ("Decide: Should … ?"), followed by the location and kind (`question`, `doc conflict`, `broken premise` or the original type), one sentence on why it matters, and two or three numbered options with the reviewer's recommendation. The supporting evidence is folded under "Why this needs a decision". Reviewers must supply this as the finding's `decision` field (`question`, `options`, `recommended`); an answer without it gets the usual format-repair pass.
+`report.md` is the single author-facing summary: approval recommendation, counts after verification and deduplication, actionable findings and material limitations. Each finding gives its location, problem, concrete consequence or source clause, and suggested fix or decision. There is no word limit or separate detailed Markdown report. Coverage tables, AC assessments, stage summaries, routine static-review exclusions, model settings and rejected findings remain in `final.json` for investigation and evaluation. The report states once that tests were not run. Under "Limitations" it lists incomplete reasons and the gaps reviewers judged around; under "Review context" it lists notes such as a draft PR or the automatically added repositories. A decision is written so that someone who has not read the code can make it: the header is the question to answer ("Decide: Should … ?"), followed by the location and kind (`question`, `doc conflict`, `broken premise` or the original type), one sentence on why it matters, two or three numbered options with their pros and cons, and the reviewer's recommendation with its reason (or why the evidence favors none). The supporting evidence is folded under "Why this needs a decision". Reviewers must supply this as the finding's `decision` field (`question`, `options`, `recommended`, `reason`); an answer without it gets the usual format-repair pass. Reviewers first try to answer a question from the review workspace and ask only about facts it cannot settle or choices only a human can make; the judge refutes a question the workspace answers.
 
 Like a human reviewer, a reviewer judges the change on the evidence available. Unavailable governing context (`missing_context`) and checks the reviewer could not establish (`not-checked` coverage) are limitations, not incompleteness: most gaps leave the conclusions intact. When a gap could hide a high or critical problem, the reviewer reports a `question` finding with that impact, and the judge verifies it like any other finding. A confirmed one needs a decision; an unverified one is a serious concern. Either holds approval, so only material gaps do. An approval reached with limitations says so in the headline ("Limitations apply; see below."), so the gaps cannot be missed.
 

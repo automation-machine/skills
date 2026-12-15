@@ -82,8 +82,12 @@ def finding(fid, lens, ftype, impact, claim, **extra):
     base.update(extra)
     if base["needs_decision"] or base["type"] in ("broken-premise", "doc-conflict", "question"):
         base.setdefault("decision", {"question": "Which source should the change follow?",
-                                     "options": ["Follow the decision record.", "Update the decision record."],
-                                     "recommended": 1})
+                                     "options": [{"option": "Follow the decision record.",
+                                                  "pros": "No document changes.", "cons": "Mock cost."},
+                                                 {"option": "Update the decision record.",
+                                                  "pros": "Mock benefit.", "cons": "Document churn."}],
+                                     "recommended": 1,
+                                     "reason": "The decision record is accepted and its premises hold."})
     return base
 
 
