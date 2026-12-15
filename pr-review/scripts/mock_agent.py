@@ -54,6 +54,12 @@ def reply(obj: dict) -> None:
         if stage == os.environ.get('PR_REVIEW_MOCK_BAD_FORMAT_STAGE') and not repairing:
             obj['findings'][0].update(type='conflict', impact='Prose instead of a level.')
             del obj['findings'][1]['claim']
+            # An old-style decision: plain option strings and no reason. The repair must complete it, not drop it.
+            for f in obj['findings']:
+                if f.get('decision'):
+                    f['decision']['options'] = [o['option'] for o in f['decision']['options']]
+                    del f['decision']['reason']
+                    break
         if os.environ.get('PR_REVIEW_MOCK_SOURCES'):
             obj['sources'] = json.loads(os.environ['PR_REVIEW_MOCK_SOURCES'])
         if os.environ.get('PR_REVIEW_MOCK_MISSING_CONTEXT'):
@@ -101,7 +107,14 @@ if stage == "intent":
                        "Adds an event replay mode that decision 007 and the requirement do not ask for.",
                        source={"path": "docs/decisions/007.md", "section": "Decision", "kind": "normative", "status": "accepted"}),
                finding("I3", "documentation", "doc-conflict", "medium", "README and decision 007 disagree on transport.",
-                       file=None, line_start=None, line_end=None)],
+                       file=None, line_start=None, line_end=None,
+                       decision={"question": "Which transport should the README describe?",
+                                 "options": [{"option": "Describe the decision's transport.", "pros": "Matches the accepted decision.",
+                                              "cons": "README examples change."},
+                                             {"option": "Amend the decision to match the README.", "pros": "No README change.",
+                                              "cons": "Reopens an accepted decision."}],
+                                 "recommended": None,
+                                 "reason": "Mock: neither source shows which transport is deployed."})],
            "not_checked": ["Mock: runtime behavior was not executed."]})
 elif stage == "code":
     reply({"summary": "Mock code review.",

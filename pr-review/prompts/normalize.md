@@ -8,6 +8,8 @@ Rules:
 - Keep the original evidence and reasoning in `evidence`. If the original gives no evidence, write "No evidence given in the external review."
 - Choose `type` and `impact` from the protocol's definitions. When the original's severity scale differs, map by consequence, not by label.
 - Use lens `correctness` or `security` for behavioral defects. Preserve concrete maintenance-cost concerns as type and lens `maintainability`; preserve intent, architecture, evidence and documentation concerns under their corresponding lenses. Normalize only what the original review assessed; this does not establish coverage of additional checks.
+- Keep the original's questions and decisions as questions. Do not answer, drop or retype them: the judge checks whether the workspace answers them.
+- Build a decision only from the original. Take `question` and the options from its wording; when it names no options, use the choices its question implies, such as making the change or keeping it as it is. Take `pros`, `cons` and `reason` from its reasoning, and write "Not stated in the external review." for any it does not give. Set `recommended` only when the original recommends an option; otherwise use `null`.
 - Use IDs `X1`, `X2`, ...
 - Look up file paths and line numbers in `head/` where the original is vague.
 

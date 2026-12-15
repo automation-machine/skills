@@ -9,5 +9,6 @@ Do not review again and do not change the substance. Re-emit the same answer as 
 - Map a value to the closest allowed value.
 - Move explanations into the fields meant for them.
 - Split a source entry that names several files into one entry per file.
+- Complete a decision from the earlier answer's own reasoning (its `claim`, `evidence` and `resolution`): turn plain option strings into `option` objects, and fill missing `pros`, `cons` or `reason` from that reasoning, or with "Not stated in the original answer." when it gives none.
 
-If a finding cannot be expressed validly, drop it and say why in `not_checked`. Do not add findings, coverage results or sources that the earlier answer did not contain.
+Never drop a question or decision because its `decision` fields are incomplete; it holds approval until a human answers it. If any other finding cannot be expressed validly, drop it and say why in `not_checked`. Do not add findings, coverage results or sources that the earlier answer did not contain.

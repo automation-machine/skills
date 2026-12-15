@@ -2,6 +2,11 @@
 
 The pipeline validates your JSON block against these rules. An entry that breaks them makes the stage fail, so follow them exactly. Report findings only in that JSON block at the end of your answer, never through a findings or review tool: the pipeline reads nothing else.
 
+**Answer questions before asking them.** Before you raise a `question` or a decision, try to answer it yourself: read the relevant files in `head/`, `base/`, `before/` and `sources/`, and their history through `runner/git-ro.sh`. When the workspace answers it, do not ask: report what the answer shows, as a finding of the matching type if it reveals a problem, or nothing if it does not. Ask only:
+
+- about a fact the workspace cannot settle, for example code in a repository with no snapshot. Say in `evidence` where you looked and what would settle it; the options are what to do about the uncertainty.
+- for a choice only a human can make: intent, priorities, accepting a risk, or accepted sources that conflict.
+
 {{FINDING_FORMAT}}
 
 **Coverage.** Give one entry for each activated artifact check, using these IDs exactly: {{CHECKS}}. Add one `cross-artifact` entry. You may add repository check IDs as extra entries. Use these statuses:

@@ -38,18 +38,20 @@ The judge independently challenges individual findings against repository eviden
 ```mermaid
 flowchart TD
     P["Prepare snapshots: base/ · before/ · head/<br/>diff, discovered docs and specs, --context-source"] --> I["Intent reviewer<br/>is this the right change?"]
-    I --> G{"Introduced, high or critical<br/>scope or broken-premise?"}
-    G -->|some| JG["Judge those findings first"]
-    JG -->|confirmed| X["Stop: resolve intent first<br/>code review skipped, report incomplete"]
-    G -->|none| K((" "))
-    JG -->|none confirmed| K
-    K --> C["Code reviewer<br/>correctness, security, maintainability"]
+    I --> G{"Any introduced, high or critical<br/>scope or broken-premise finding?"}
+    G -->|yes| JG["Judge those findings first"]
+    JG -->|"confirmed, and still introduced,<br/>high or critical"| X["Stop: resolve intent first<br/>code review and --external skipped,<br/>report incomplete"]
+    G -->|no| K((" "))
+    JG -->|otherwise| K
+    K --> C["Code reviewer<br/>correctness, security, maintainability<br/>with --code-review builtin: Codex's own review,<br/>converted to findings"]
     K -.->|"only with --external FILE"| E["Another review you supply<br/>e.g. a /review or Sentinel comment,<br/>converted to findings"]
+    I -->|"its other findings, even after a stop"| J1
     C & E --> J1["Judge, round 1: every finding not judged yet<br/>blinded, shuffled, tries to refute"]
-    J1 -->|uncertain| R["Rebuttal<br/>add evidence or withdraw"]
+    J1 -->|"uncertain, with --rounds 2 (default)"| R["Rebuttal by the finding's reviewer<br/>add evidence or withdraw"]
+    JG -.->|"uncertain, with --rounds 2"| R
     R -->|new evidence| J2["Judge, round 2"]
-    J1 -->|confirmed or refuted| S["Synthesis, in code<br/>coverage check · dispositions · dedupe"]
-    R -->|withdrawn| S
+    J1 -->|"confirmed or refuted; uncertain with --rounds 1;<br/>no verdict: unverified, not rebutted"| S["Synthesis, in code<br/>dispositions · dedupe · coverage check<br/>a failed stage or missing cited source:<br/>report incomplete"]
+    R -->|"withdrawn, or no answer"| S
     J2 --> S
     X --> S
     S --> O["report.md and final.json<br/>complete, or incomplete with reasons"]
@@ -61,18 +63,18 @@ Every box is a separate agent process with a fresh context, except Prepare and S
 flowchart LR
     F["Judged finding"] --> St{"Status"}
     St -->|refuted or withdrawn| K["Kept in final.json<br/>for evaluation"]
-    St -->|uncertain| N["Noted"]
+    St -->|uncertain| UV["Noted as unverified<br/>high or critical holds approval"]
     St -->|confirmed| D{"needs_decision, or<br/>broken-premise, doc-conflict, question?"}
     D -->|yes| H["Needs a human decision"]
     D -->|no| Or{"Origin"}
-    Or -->|pre-existing| N
+    Or -->|pre-existing| N["Noted"]
     Or -->|introduced| Im{"Impact"}
     Im -->|critical or high| B["Blocking"]
     Im -->|medium| SF["Should fix"]
     Im -->|low| OP["Optional"]
 ```
 
-The disposition rule is `disposition()` in `scripts/pr_review.py`.
+The disposition rule is `disposition()` in `scripts/pr_review.py`. The diagrams in this section are kept in step with the code: `tests/test_readme_flows.py` walks the disposition diagram for every finding shape and checks the gate, the decision kinds, the flags and the report layout against the code, so a change to either fails the tests until both agree.
 
 ### Open questions and decisions
 
@@ -80,25 +82,28 @@ A question reaches the author only when the review workspace cannot answer it. B
 
 ```mermaid
 flowchart TD
-    U["Reviewer has an uncertainty or<br/>a choice to raise"] --> L["Search the workspace first<br/>head/ · base/ · before/ · sources/<br/>and their git history"]
+    U["Intent or code reviewer has an uncertainty<br/>or a choice to raise"] --> L["Search the workspace first<br/>head/ · base/ · before/ · sources/<br/>and their git history"]
     L -->|answered: shows a problem| T["Report a finding of the matching type<br/>bug, violation, drift, ..."]
     L -->|answered: no problem| D0["Drop it"]
-    L -->|"fact the workspace cannot settle,<br/>or a choice only a human can make"| Q["question finding with a decision:<br/>question · 2-3 options with pros and cons<br/>· recommended option or null · reason"]
+    L -->|"fact the workspace cannot settle,<br/>or a choice only a human can make"| Q["Decision finding: question, doc-conflict,<br/>broken-premise or needs_decision<br/>decision: question · 2-3 options with pros and cons<br/>· recommended option or null · reason"]
+    X["Question in an --external or built-in review"] -->|"converted as it is, never answered;<br/>missing pros, cons or reason:<br/>Not stated in the external review."| Q
     Q --> V{"Answer passes<br/>validation?"}
-    V -->|no| RP["One format-only repair<br/>by the same agent"]
-    RP -->|still invalid| FL["Stage failed<br/>review incomplete"]
+    V -->|"no JSON block"| FL["Stage failed<br/>review incomplete"]
+    V -->|"JSON breaks the format"| RP["One format-only repair by the same agent<br/>completes the decision from its own reasoning,<br/>never drops a question"]
+    RP -->|still invalid| FL
     RP -->|valid| J
     V -->|yes| J["Judge tries to answer it<br/>from the workspace"]
     J -->|workspace answers it| RF["Refuted, with the answer and its location<br/>kept in final.json only"]
     J -->|"stays open, or a human choice"| CF["Confirmed: needs a human decision<br/>Approval pending"]
+    J -->|"no verdict: judge stage failed"| UN
     J -->|uncertain| RB["Rebuttal, then judge round 2"]
     RB -->|confirmed| CF
     RB -->|refuted or withdrawn| RF
-    RB -->|still uncertain| UN["Noted as unverified<br/>high or critical holds approval:<br/>verify the serious concern"]
+    RB -->|"still uncertain, or no answer"| UN["Noted as unverified<br/>high or critical holds approval:<br/>verify the serious concern"]
     CF --> R["report.md: Decide: question?<br/>numbered options with pros and cons<br/>Recommendation: reason<br/>evidence folded under Why this needs a decision"]
 ```
 
-The rules are in [finding format](prompts/finding-format.md) (what to ask and how), the [judge prompt](prompts/judge.md) (answering the question before confirming it), `decision_errors()` (validation) and `render_decision()` (report layout) in `scripts/pr_review.py`.
+The rules are in the [reviewer output contract](prompts/reviewer-output.md) (answer before asking), [finding format](prompts/finding-format.md) (the decision fields), [normalize](prompts/normalize.md) and [repair](prompts/repair.md) (keeping questions intact), the [judge prompt](prompts/judge.md) (answering the question before confirming it), `decision_errors()` (validation) and `render_decision()` (report layout) in `scripts/pr_review.py`.
 
 
 ## Install and run
@@ -169,7 +174,7 @@ The revision resolves to a commit and is copied under `sources/`; `final.json` r
 
 ## Output and completion
 
-`report.md` is the single author-facing summary: approval recommendation, counts after verification and deduplication, actionable findings and material limitations. Each finding gives its location, problem, concrete consequence or source clause, and suggested fix or decision. There is no word limit or separate detailed Markdown report. Coverage tables, AC assessments, stage summaries, routine static-review exclusions, model settings and rejected findings remain in `final.json` for investigation and evaluation. The report states once that tests were not run. Under "Limitations" it lists incomplete reasons and the gaps reviewers judged around; under "Review context" it lists notes such as a draft PR or the automatically added repositories. A decision is written so that someone who has not read the code can make it: the header is the question to answer ("Decide: Should … ?"), followed by the location and kind (`question`, `doc conflict`, `broken premise` or the original type), one sentence on why it matters, two or three numbered options with their pros and cons, and the reviewer's recommendation with its reason (or why the evidence favors none). The supporting evidence is folded under "Why this needs a decision". Reviewers must supply this as the finding's `decision` field (`question`, `options`, `recommended`, `reason`); an answer without it gets the usual format-repair pass. Reviewers first try to answer a question from the review workspace and ask only about facts it cannot settle or choices only a human can make; the judge refutes a question the workspace answers.
+`report.md` is the single author-facing summary: approval recommendation, counts after verification and deduplication, actionable findings and material limitations. Each finding gives its location, problem, concrete consequence or source clause, and suggested fix or decision. There is no word limit or separate detailed Markdown report. Coverage tables, AC assessments, stage summaries, routine static-review exclusions, model settings and rejected findings remain in `final.json` for investigation and evaluation. The report states once that tests were not run. Under "Limitations" it lists incomplete reasons and the gaps reviewers judged around; under "Review context" it lists notes such as a draft PR or the automatically added repositories. A decision is written so that someone who has not read the code can make it: the header is the question to answer ("Decide: Should … ?"), followed by the location and kind (`question`, `doc conflict`, `broken premise` or the original type), one sentence on why it matters, two or three numbered options with their pros and cons, and the reviewer's recommendation with its reason (or why the evidence favors none). The supporting evidence is folded under "Why this needs a decision". Reviewers must supply this as the finding's `decision` field (`question`, `options`, `recommended`, `reason`); an answer without it gets the usual format-repair pass, which completes the decision from the answer's own reasoning and never drops a question. A question converted from another review is kept as it is, with "Not stated in the external review." for trade-offs it does not give. Reviewers first try to answer a question from the review workspace and ask only about facts it cannot settle or choices only a human can make; the judge refutes a question the workspace answers.
 
 Like a human reviewer, a reviewer judges the change on the evidence available. Unavailable governing context (`missing_context`) and checks the reviewer could not establish (`not-checked` coverage) are limitations, not incompleteness: most gaps leave the conclusions intact. When a gap could hide a high or critical problem, the reviewer reports a `question` finding with that impact, and the judge verifies it like any other finding. A confirmed one needs a decision; an unverified one is a serious concern. Either holds approval, so only material gaps do. An approval reached with limitations says so in the headline ("Limitations apply; see below."), so the gaps cannot be missed.
 
@@ -273,6 +278,7 @@ Testing happens at three levels, from cheapest to most expensive. Run the first 
 ### 1. Mock run and preparation (no tokens)
 
 ```sh
+python3 -m unittest discover -s <skill-dir>/tests -v   # decisions, and README flows against the code
 bash -n <skill-dir>/scripts/*.sh
 # From the repository under review: the whole pipeline with canned findings, no agents
 python3 <skill-dir>/scripts/pr_review.py --agent mock --base main --workdir /tmp/pr-review-mock
@@ -280,7 +286,7 @@ python3 <skill-dir>/scripts/pr_review.py --agent mock --base main --workdir /tmp
 python3 <skill-dir>/scripts/pr_review.py <merged-PR> --agent mock --prepare-only --workdir /tmp/pr-review-check
 ```
 
-The mock run exercises every stage, validation and report rendering, including decisions. In the `--prepare-only` output, check `meta/preparation.json`:
+The mock run exercises every stage, validation and report rendering, including a decision without a recommendation. `PR_REVIEW_MOCK_BAD_FORMAT_STAGE=intent` breaks the intent answer, including a decision in the old format, so the format repair must fix it. In the `--prepare-only` output, check `meta/preparation.json`:
 
 - `base_sha` is the base you expect. For a merged PR, that is the merge commit's first parent.
 - `missing_context` and `warnings` show nothing unexpected.

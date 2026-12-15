@@ -20,11 +20,6 @@
 }
 ```
 
-**Answer questions before asking them.** Before you raise a `question` or a decision, try to answer it yourself: read the relevant files in `head/`, `base/`, `before/` and `sources/`, and their history through `runner/git-ro.sh`. When the workspace answers it, do not ask: report what the answer shows, as a finding of the matching type if it reveals a problem, or nothing if it does not. Ask only:
-
-- about a fact the workspace cannot settle, for example code in a repository with no snapshot. Say in `evidence` where you looked and what would settle it; the options are what to do about the uncertainty.
-- for a choice only a human can make: intent, priorities, accepting a risk, or accepted sources that conflict.
-
 When `needs_decision` is true or `type` is `question`, `doc-conflict` or `broken-premise`, a human must choose, and `decision` says what to choose:
 
 ```json
