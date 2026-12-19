@@ -33,7 +33,12 @@ case "$agent" in
     perm+=(--disallowedTools Write Edit NotebookEdit ReportFindings Agent Skill)
     ;;
   codex)
-    perm=(--ignore-user-config --ignore-rules --ephemeral -c 'sandbox_mode="read-only"')
+    perm=(--ignore-user-config --ignore-rules --ephemeral -c 'sandbox_mode="read-only"' -c 'approval_policy="never"')
+    # Local Windows installations can block prompt reads in the legacy sandbox.
+    # MXC keeps the reviewer read-only and remains overridable via PR_REVIEW_CODEX_ARGS.
+    if [[ "${OS:-}" == Windows_NT ]]; then
+      perm+=(-c 'windows.sandbox="mxc"')
+    fi
     ;;
   copilot)
     perm=(--add-dir "$dir" --no-custom-instructions --disable-builtin-mcps)

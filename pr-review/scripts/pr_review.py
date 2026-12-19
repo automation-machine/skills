@@ -87,11 +87,16 @@ def log(msg: str) -> None:
     print(f"[pr-review] {msg}", file=sys.stderr, flush=True)
 
 
+def run_text(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
+    """Capture command output as UTF-8 on every platform."""
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs)
+
+
 def run(cmd: list[str], cwd: Path | None = None) -> str:
-    result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    result = run_text(cmd, cwd=cwd)
     if result.returncode != 0:
-        raise RuntimeError(f"Command failed ({result.returncode}): {' '.join(cmd)}\n{result.stderr.strip()}")
-    return result.stdout
+        raise RuntimeError(f"Command failed ({result.returncode}): {' '.join(cmd)}\n{(result.stderr or '').strip()}")
+    return result.stdout or ""
 
 
 def git(repo: Path, *args: str) -> str:
@@ -249,10 +254,10 @@ def network(cmd: list[str], timeout: int = 300, check: bool = True) -> str:
     """Git or gh with network access: never prompts (HTTPS or SSH), and gives up instead of hanging a review."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+    result = run_text(cmd, timeout=timeout, env=env)
     if check and result.returncode != 0:
         raise RuntimeError(f"{' '.join(cmd[:3])} failed: {(result.stderr or result.stdout).strip()[:300]}")
-    return result.stdout
+    return result.stdout or ""
 
 
 def repo_name(url: str) -> str:
@@ -643,10 +648,9 @@ def same_pr_url(target: str, url: str) -> bool:
 
 
 def detect_base(repo: Path, remote: str) -> str:
-    sym = subprocess.run(["git", "symbolic-ref", "--quiet", f"refs/remotes/{remote}/HEAD"],
-                         cwd=repo, capture_output=True, text=True)
+    sym = run_text(["git", "symbolic-ref", "--quiet", f"refs/remotes/{remote}/HEAD"], cwd=repo)
     if sym.returncode == 0:
-        return sym.stdout.strip().replace("refs/remotes/", "", 1)
+        return (sym.stdout or "").strip().replace("refs/remotes/", "", 1)
     for ref in (f"{remote}/main", f"{remote}/master", "main", "master"):
         if ref_exists(repo, ref):
             return ref
@@ -802,7 +806,7 @@ def prepare(ws: Workspace, args: argparse.Namespace) -> None:
           'context_errors': ws.context_errors}, indent=2) + '\n')
 
     if ws.pr:
-        checks = subprocess.run(["gh", "pr", "checks", str(ws.pr["number"])], cwd=ws.repo, capture_output=True, text=True)
+        checks = run_text(["gh", "pr", "checks", str(ws.pr["number"])], cwd=ws.repo)
         write(meta / "checks.txt", checks.stdout or checks.stderr or "No checks reported.\n")
     else:
         write(meta / "checks.txt", "Local review: no CI results available.\n")
@@ -867,10 +871,10 @@ class Runner:
         try:
             if mode == "prompt":
                 arg = Path(arg).as_posix()
-            result = subprocess.run([review_bash(), (self.ws.dir / 'runner' / 'agent.sh').as_posix(),
-                                     mode, agent, cwd.as_posix(), arg, out.as_posix()],
-                                    timeout=self.timeout, capture_output=True, text=True,
-                                    env={**os.environ, "PR_REVIEW_STAGE": stage, "PR_REVIEW_PYTHON": sys.executable})
+            result = run_text([review_bash(), (self.ws.dir / 'runner' / 'agent.sh').as_posix(),
+                               mode, agent, cwd.as_posix(), arg, out.as_posix()],
+                              timeout=self.timeout,
+                              env={**os.environ, "PR_REVIEW_STAGE": stage, "PR_REVIEW_PYTHON": sys.executable})
         except subprocess.TimeoutExpired:
             self.status(f"{stage}: FAILED (timeout after {self.timeout}s)")
             return None
@@ -878,7 +882,7 @@ class Runner:
             self.status(f"{stage}: FAILED ({error})")
             return None
         if result.returncode not in (0, 3):
-            self.status(f"{stage}: FAILED (exit {result.returncode}) {result.stderr.strip()[:300]}")
+            self.status(f"{stage}: FAILED (exit {result.returncode}) {(result.stderr or '').strip()[:300]}")
         return result.returncode
 
     def call(self, agent: str, stage: str, prompt_path: Path, key: str) -> dict | None:
@@ -1041,7 +1045,8 @@ def valid_option(option) -> bool:
 
 def first_error_line(text: str) -> str:
     """The first line of a non-answer that looks like an error, so the status shows the actual cause."""
-    line = next((l.strip() for l in text.splitlines() if re.search(r'\berror\b|denied|not permitted|read-only', l, re.I)), '')
+    line = next((l.strip() for l in text.splitlines() if re.search(
+        r'\berror\b|denied|not permitted|read-only|\bblocked\b|execution policy', l, re.I)), '')
     return line[:200]
 
 
@@ -1497,7 +1502,7 @@ def cli_versions(agents: set[str]) -> dict[str, str]:
             command = [agent, "--version"]
             if os.name == "nt":
                 command = [review_bash(), "-c", 'exec "$@"', "pr-review", *command]
-            out = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            out = run_text(command, timeout=30)
             versions[agent] = ((out.stdout or out.stderr).strip().splitlines() or ["unknown"])[0][:80]
         except (OSError, subprocess.SubprocessError):
             versions[agent] = "unknown"

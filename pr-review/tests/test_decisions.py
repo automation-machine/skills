@@ -8,6 +8,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import pr_review  # noqa: E402
 
 
+class StageDiagnostics(unittest.TestCase):
+    def test_blocked_prompt_read_is_visible_and_still_fails(self):
+        message = "The environment’s execution policy blocked every attempt to read prompts/intent.md."
+        self.assertEqual(pr_review.first_error_line(message), message)
+        self.assertIsNone(pr_review.extract_json(message, "findings"))
+
+
 def option(text, pros="A benefit.", cons="A cost."):
     return {"option": text, "pros": pros, "cons": cons}
 

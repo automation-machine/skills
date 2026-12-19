@@ -226,6 +226,8 @@ Codex stages ignore user config/rules, use a read-only sandbox and request high 
 
 ## Headless and sandboxed hosts
 
+On MXC-compatible Windows hosts, Codex stages use the MXC sandbox because the legacy sandbox can block reads of the review prompts. Reviewers remain read-only. On other hosts, set `PR_REVIEW_CODEX_ARGS` to the supported sandbox arguments. An explicit value replaces the launcher defaults.
+
 The host session needs to be able to:
 
 - run `python3` from the skill directory
