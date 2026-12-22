@@ -44,7 +44,7 @@ flowchart TD
     G -->|no| K((" "))
     JG -->|otherwise| K
     K --> C["Code reviewer<br/>correctness, security, maintainability<br/>with --code-review builtin: Codex's own review,<br/>converted to findings"]
-    K -.->|"only with --external FILE"| E["Another review you supply<br/>e.g. a /review or Sentinel comment,<br/>converted to findings"]
+    K -.->|"only with --external FILE"| E["Another review you supply<br/>e.g. a /review or review bot comment,<br/>converted to findings"]
     I -->|"its other findings, even after a stop"| J1
     C & E --> J1["Judge, round 1: every finding not judged yet<br/>blinded, shuffled, tries to refute"]
     J1 -->|"uncertain, with --rounds 2 (default)"| R["Rebuttal by the finding's reviewer<br/>add evidence or withdraw"]
@@ -125,7 +125,7 @@ From a repository, invoke `/pr-review` (Claude Code, Copilot CLI), `$pr-review` 
 
 ```sh
 python3 <skill-dir>/scripts/pr_review.py 123 --agent codex
-python3 <skill-dir>/scripts/pr_review.py 123 --external sentinel-review.txt   # also judge another review's findings
+python3 <skill-dir>/scripts/pr_review.py 123 --external other-review.txt   # also judge another review's findings
 python3 <skill-dir>/scripts/pr_review.py 123 --parallel   # both reviewers at once: faster, more tokens
 python3 <skill-dir>/scripts/pr_review.py --base main --committed-only
 python3 <skill-dir>/scripts/pr_review.py --head feature --base main

@@ -29,7 +29,7 @@ Arguments: `$ARGUMENTS`. If that appears literally as `$ARGUMENTS`, take them fr
 | Another local branch | `--head <branch>` |
 | A GitHub pull request | `<number>` or the PR URL |
 | A different judge model | `--judge-agent codex` (or `claude`, `copilot`) |
-| Check another review's findings (a `/review`, Sentinel or a colleague) | `--external <file with that review>` |
+| Check another review's findings (a `/review`, another review tool or a colleague) | `--external <file with that review>` |
 | A faster review that always runs the code review too (uses more tokens) | `--parallel` |
 
 Run the review without posting. Posting submits the whole `report.md` as one review comment, so present that report as the proposed comment and obtain approval before any GitHub submission, following the host workspace's coordination rules. After approval, post the same report without rerunning reviewers:
