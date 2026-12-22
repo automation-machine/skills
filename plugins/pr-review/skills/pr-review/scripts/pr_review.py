@@ -14,6 +14,7 @@ import argparse
 import concurrent.futures
 import datetime as dt
 import hashlib
+import itertools
 import json
 import os
 import random
@@ -1131,7 +1132,7 @@ def merge_parts(ws: Workspace, answers: list[dict | None]) -> dict | None:
         covered = {entry['check'] for entry in data['coverage']}
         ws.incomplete += [f"code part {number}: No coverage result for {check}"
                           for check in part['checks'] + ['cross-artifact'] if check not in covered]
-        merged['findings'] += [{**f, 'id': f"P{number}-{f['id']}"} for f in data['findings']]
+        merged['findings'] += [{**f, 'id': f"P{number}-{f['id']}", 'part': number} for f in data['findings']]
         merged['coverage'] += [{**entry, 'reason': f"part {number}: {entry['reason']}"} for entry in data['coverage']]
         # Only its own files: a reviewer cannot vouch for a file that belongs to another part.
         seen = file_coverage(part['files'], data)
@@ -1209,6 +1210,15 @@ def validation_errors(data: dict | None, key: str, stage: str) -> list[str]:
                 errors.append(f"verdict {v.get('id') or '?'}: needs id, reason and verdict in {', '.join(sorted(VERDICTS))}")
             if v.get('how_verified') == 'ran-test':
                 errors.append(f"verdict {v.get('id') or '?'}: static review cannot claim to have executed tests")
+    if key == 'groups':
+        grouped = [fid for g in data[key] for fid in (g.get('findings') if isinstance(g.get('findings'), list) else [])]
+        for g in data[key]:
+            ids = g.get('findings')
+            if not (isinstance(ids, list) and len(ids) > 1 and all(isinstance(fid, str) for fid in ids)
+                    and isinstance(g.get('reason'), str) and g['reason'].strip()):
+                errors.append(f"group {g.get('id') or '?'}: needs a reason and findings, an array of two or more finding IDs")
+        errors += [f"finding {fid} is listed more than once" for fid in dict.fromkeys(map(str, grouped))
+                   if list(map(str, grouped)).count(fid) > 1]
     if key == 'responses':
         errors += [f"response {v.get('id') or '?'}: action must be add-evidence or withdraw"
                    for v in data[key] if v.get('action') not in ('add-evidence', 'withdraw')]
@@ -1282,7 +1292,9 @@ def normalize_finding(raw: dict, stage: str, agent: str, index: int) -> dict:
     def pick(field, allowed, default):
         value = str(raw.get(field, default)).lower()
         return value if value in allowed else default
-    f = dict(raw)
+    # Only the pipeline says what may be collapsed; an answer cannot.
+    f = {k: v for k, v in raw.items() if k not in ("same_problem", "same_problem_reason", "also_reported_as", "also_reported_by")}
+    f["part"] = raw["part"] if isinstance(raw.get("part"), int) else None
     f.update(uid=f"{stage}:{raw.get('id') or index}", stage=stage, agent=agent,
              type=pick("type", TYPES, "question"), impact=pick("impact", IMPACTS, "low"),
              origin=pick("origin", ORIGINS, "introduced"), needs_decision=bool(raw.get("needs_decision")),
@@ -1427,16 +1439,59 @@ def absorbs(kept: dict, f: dict) -> bool:
     return True
 
 
+def reviewer(f: dict) -> tuple:
+    """Who wrote a finding: a stage, or one part of a divided code review."""
+    return f["stage"], f.get("part")
+
+
 def deduplicate(findings: list[dict]) -> list[dict]:
-    """Collapse duplicates into the one that weighs most in the report, never into a mere note."""
+    """Collapse duplicates into the one that weighs most in the report, never into a mere note.
+
+    Findings in one `same_problem` group are worded differently, so only an agent's comparison says that they are
+    the same. Such a group takes one finding from each reviewer: a reviewer that listed two problems meant two.
+    """
     kept: list[dict] = []
+    authors: dict[str, set[tuple]] = {}
     for f in sorted(findings, key=report_order):
         dup = next((k for k in kept if duplicates(k, f) and absorbs(k, f)), None)
+        if not dup and f.get("same_problem"):
+            dup = next((k for k in kept if k.get("same_problem") == f["same_problem"] and absorbs(k, f)
+                        and reviewer(f) not in authors[k["uid"]]), None)
+            if dup:
+                dup.setdefault("also_reported_as", []).append({"uid": f["uid"], "location": location(f), "claim": f.get("claim")})
         if dup:
             dup.setdefault("also_reported_by", []).append(f["uid"])
+            authors[dup["uid"]].add(reviewer(f))
         else:
             kept.append(f)
+            authors[f["uid"]] = {reviewer(f)}
     return kept
+
+
+def match_problems(runner: Runner, agent: str, findings: list[dict]) -> None:
+    """Ask a fresh agent which findings of different reviewers are one problem in different words.
+
+    It only marks groups; deduplicate() decides what may be collapsed. Without an answer the report is complete,
+    but may list a problem twice.
+    """
+    for f in findings:
+        f["disposition"] = disposition(f)
+    left = deduplicate([dict(f) for f in findings if f["disposition"]])  # copies: this is not the final result
+    if not any(reviewer(a) != reviewer(b) and absorbs(a, b) for a, b in itertools.combinations(left, 2)):
+        return
+    stage = "judge-duplicates"  # agent.sh gives judge* stages the judge's model
+    random.Random(runner.ws.head_sha + stage).shuffle(left)
+    by_uid = {f["uid"]: f for f in findings}
+    ids = {f"D{n}": by_uid[f["uid"]] for n, f in enumerate(left, 1)}
+    data = runner.fan_out("duplicates.md", "groups", [(agent, stage, [blind(f, fid) for fid, f in ids.items()])])[stage]
+    if data is None:
+        runner.stages[stage] = "skipped"
+        runner.ws.warnings.append("The reviewers' findings could not be compared; the same problem may be listed twice.")
+        return
+    for number, group in enumerate(data["groups"], 1):
+        for fid in group["findings"]:
+            if fid in ids:
+                ids[fid].update(same_problem=number, same_problem_reason=group["reason"])
 
 
 def file_coverage(changed: list[str], data: dict) -> dict:
@@ -1481,6 +1536,13 @@ def location(f: dict) -> str:
     return f["file"] + (f":{start}" if start else "") + (f"-{end}" if start and end and end != start else "")
 
 
+def also_reported(f: dict) -> list[str]:
+    """What was collapsed into this finding on an agent's word, so that the author can see it."""
+    lines = [f"Also reported as: `{other['location']}`: {' '.join(str(other['claim'] or '').split())}"
+             for other in f.get("also_reported_as", [])]
+    return [part for line in lines for part in (line, '')]
+
+
 def source_line(f: dict) -> list[str]:
     src = f['source']
     if not src.get("path"):
@@ -1514,6 +1576,7 @@ def render_decision(f: dict, labels: list[str]) -> str:
     detail = [str(f.get('evidence') or '').strip(), ''] + source_line(f)
     if any(line for line in detail):
         lines += ['<details><summary>Why this needs a decision</summary>', ''] + detail + ['</details>', '']
+    lines += also_reported(f)
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -1534,7 +1597,7 @@ def render_finding(f: dict) -> str:
         if value and value not in seen:
             lines += [value, '']
             seen.add(value)
-    lines += source_line(f)
+    lines += source_line(f) + also_reported(f)
     if f['status'] == 'uncertain' and f.get('missing_evidence'):
         lines += [f"To verify: {str(f['missing_evidence']).strip()}", '']
     return "\n".join(lines).rstrip() + "\n"
@@ -1613,7 +1676,7 @@ def synthesize(runner: Runner, args: argparse.Namespace, agents: dict[str, str],
     surviving.sort(key=report_order)
     groups = {d: [f for f in surviving if f["disposition"] == d] for d in DISPOSITIONS}
     for stage, status in runner.stages.items():
-        if status != 'complete':
+        if status not in ('complete', 'skipped'):
             ws.incomplete.append(stage + ' failed')
     unjudged = sum(1 for f in findings if f.get("judge_failed"))
     if unjudged:
@@ -1887,6 +1950,7 @@ def review(ws: Workspace, args: argparse.Namespace) -> int:
         again = rebuttal(runner, {s: a for s, a in agents.items() if s != "judge"}, findings)
         if again:
             judge(runner, agents["judge"], again, 2, batch)
+    match_problems(runner, agents["judge"], findings)
 
     refresh_head(ws)
     ws.elapsed_seconds = round(time.monotonic() - started, 2)

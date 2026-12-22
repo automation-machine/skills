@@ -50,14 +50,14 @@ flowchart TD
     J1 -->|"uncertain, with --rounds 2 (default)"| R["Rebuttal by the finding's reviewer<br/>add evidence or withdraw"]
     JG -.->|"uncertain, with --rounds 2"| R
     R -->|new evidence| J2["Judge, round 2"]
-    J1 -->|"confirmed or refuted; uncertain with --rounds 1;<br/>no verdict: unverified, not rebutted"| S["Synthesis, in code<br/>dispositions · dedupe · coverage check<br/>a failed stage or missing cited source:<br/>report incomplete"]
+    J1 -->|"confirmed or refuted; uncertain with --rounds 1;<br/>no verdict: unverified, not rebutted"| S["Compare the findings of different reviewers:<br/>which are one problem in different words?"] --> Y["Synthesis, in code<br/>dispositions · dedupe · coverage check<br/>a failed stage or missing cited source:<br/>report incomplete"]
     R -->|"withdrawn, or no answer"| S
     J2 --> S
     X --> S
-    S --> O["report.md and final.json<br/>complete, or incomplete with reasons"]
+    Y --> O["report.md and final.json<br/>complete, or incomplete with reasons"]
 ```
 
-Every box is a separate agent process with a fresh context, except Prepare and Synthesis, which run in code. Every answer is validated, with at most one format-only repair. By default, a confirmed, introduced, high or critical `scope` or `broken-premise` finding stops the pipeline before code review and leaves the report incomplete. A decision violation alone does not stop it: the decision may need amendment while code defects still matter. `--parallel` starts both reviewers at once instead: faster, but the code review is always paid for. A merged PR is reviewed against its base as it was at the merge.
+Every box is a separate agent process with a fresh context, except Prepare and Synthesis, which run in code. The comparison runs only when findings from different reviewers are left that could be the same. Every answer is validated, with at most one format-only repair. By default, a confirmed, introduced, high or critical `scope` or `broken-premise` finding stops the pipeline before code review and leaves the report incomplete. A decision violation alone does not stop it: the decision may need amendment while code defects still matter. `--parallel` starts both reviewers at once instead: faster, but the code review is always paid for. A merged PR is reviewed against its base as it was at the merge.
 
 ```mermaid
 flowchart LR
@@ -204,6 +204,8 @@ Before version 1.3, every missing source and `not-checked` check made the review
 An incomplete review (failed stages, changed files not accounted for, a changed PR head, nonexistent cited sources or a missing store) prefixes its headline with "Review incomplete.", in `report.md` and in `final.json` alike.
 
 The existing disposition rule is unchanged: confirmed introduced high/critical findings block; medium-impact findings are "should fix" and remain distinct from optional nits. Pre-existing and uncertain findings are labelled notes. Counts exclude refuted/withdrawn findings and collapse duplicates into the one that weighs most in the report (a confirmed finding is never collapsed into an unverified note, and an unverified high or critical concern stays unless a blocker covers it); they include all nits even when only the first five are displayed, with the omission stated. The recommendation is advisory, not a submitted GitHub verdict, and does not certify tests or other repository merge requirements.
+
+**The same problem in different words.** Findings with the same file, type and overlapping lines and similar wording are collapsed in code. Reviewers often describe one problem differently, for example one at the code and another at the document it breaks. A fresh agent with the judge's model therefore compares the findings that are left, without knowing who wrote them, and groups those that one fix would resolve. Code then collapses a group under the rules above, and takes at most one finding from each reviewer, because a reviewer that listed two problems meant two. The finding that stays names the others as "Also reported as", with their location; their full text is in `final.json` (`also_reported_by`, `same_problem`, `same_problem_reason`). If the comparison fails, the review is still complete, and "Review context" says that a problem may be listed twice. It costs one more agent call, and none when only one reviewer has findings left.
 
 Reviewer prompts carry an output contract: the exact finding fields and allowed values, the activated check IDs to use for coverage, one exact file per cited source, and what counts as missing context (unavailable documents, not approval status or ticket discussions). When an answer contains the stage's JSON but breaks the contract, the same agent gets one format-only repair pass listing every problem, recorded in `final.json`. Output without the stage's JSON, such as a CLI error, is never repaired, so a review cannot be invented from nothing.
 

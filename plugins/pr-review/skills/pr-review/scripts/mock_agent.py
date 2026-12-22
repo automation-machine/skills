@@ -161,6 +161,10 @@ elif stage.startswith("judge-r2"):
     reply({"verdicts": [{"id": item["id"], "verdict": "confirmed", "reason": "Mock: new evidence holds.",
                          "how_verified": "read-code", "impact": item["impact"], "origin": item["origin"],
                          "missing_evidence": None} for item in input_items()]})
+elif stage == "judge-duplicates":
+    same = [text for text in os.environ.get("PR_REVIEW_MOCK_SAME", "").split("|") if text]
+    ids = [item["id"] for item in input_items() if any(text in item["claim"] for text in same)]
+    reply({"groups": [{"id": "G1", "findings": ids, "reason": "Mock: one fix."}] if len(ids) > 1 else []})
 elif stage.startswith("rebuttal"):
     items = input_items()
     reply({"responses": [{"id": item["id"], "action": "add-evidence" if i == 0 else "withdraw",

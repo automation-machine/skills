@@ -71,6 +71,47 @@ class Deduplicate(unittest.TestCase):
     def test_unverified_duplicates_collapse(self):
         self.assertEqual(self.kept(finding("a", "critical", "uncertain"), finding("b", "high", "uncertain")), {"a"})
 
+    def test_differently_worded_problem_collapses_when_an_agent_grouped_it(self):
+        code = finding("code", "high", same_problem=1)
+        intent = finding("intent", "medium", stage="intent", type="drift", file="README.md", claim="The guide is wrong.")
+        self.assertEqual(self.kept(code, intent), {"code", "intent"})
+        intent["same_problem"] = 2
+        self.assertEqual(self.kept(code, intent), {"code", "intent"})
+        intent["same_problem"] = 1
+        self.assertEqual(self.kept(code, intent), {"code"})
+
+    def test_a_group_never_hides_two_problems_of_one_reviewer(self):
+        other = {"file": "b.py", "claim": "Something else entirely.", "same_problem": 1}
+        self.assertEqual(self.kept(finding("a", "high", same_problem=1), finding("b", "medium", **other)), {"a", "b"})
+        self.assertEqual(self.kept(finding("intent", "high", stage="intent", same_problem=1), finding("a", "medium", **other),
+                                   finding("b", "low", **{**other, "file": "c.py"})), {"intent", "b"})
+        # Two parts of a divided code review are two reviewers.
+        self.assertEqual(self.kept(finding("a", "high", same_problem=1, part=1), finding("b", "medium", part=2, **other)), {"a"})
+
+    def test_a_group_does_not_override_what_must_stay_visible(self):
+        same = {"stage": "intent", "same_problem": 1, "claim": "Other words."}
+        self.assertEqual(self.kept(finding("nit", "low", same_problem=1), finding("serious", "critical", "uncertain", **same)),
+                         {"nit", "serious"})
+        self.assertEqual(self.kept(finding("blocker", "high", same_problem=1), finding("decision", "high", needs_decision=True, **same)),
+                         {"blocker", "decision"})
+
+    def test_a_reviewer_cannot_group_findings_itself(self):
+        f = pr_review.normalize_finding({"id": "C1", "same_problem": 1, "part": ["x"], "also_reported_by": ["y"]}, "code", "mock", 1)
+        self.assertFalse({"same_problem", "also_reported_by"} & set(f))
+        self.assertIsNone(f["part"])
+
+    def test_group_format(self):
+        def errors(*groups):
+            return pr_review.validation_errors({"groups": list(groups)}, "groups", "judge-duplicates")
+        good = {"id": "G1", "findings": ["D1", "D2"], "reason": "One fix."}
+        self.assertEqual(errors(), [])
+        self.assertEqual(errors(good), [])
+        for bad in ({**good, "findings": ["D1"]}, {**good, "findings": "D1"}, {**good, "findings": [1, 2]},
+                    {**good, "findings": ["D1", "D1"]}, {**good, "reason": ""}, {"id": "G1"}):
+            with self.subTest(bad):
+                self.assertTrue(errors(bad))
+        self.assertIn("D2 is listed more than once", errors(good, {**good, "id": "G2", "findings": ["D2", "D3"]})[0])
+
     def test_plain_duplicates_collapse(self):
         self.assertEqual(self.kept(finding("a", "medium"), finding("b", "low")), {"a"})
 
@@ -686,6 +727,24 @@ class Pipeline(TempDir):
                 link = ws.dir / "sources" / name / "link"
                 self.assertFalse(link.is_symlink())
                 self.assertEqual(link.read_text(encoding="utf-8"), "../secret.txt")
+
+    def test_partial_failure_to_compare_findings_keeps_the_review_complete(self):
+        confirm = {"PR_REVIEW_MOCK_CONFIRM_ALL": "1", "PR_REVIEW_MOCK_SAME": "Unvalidated path|AC-2 has no test"}
+        merged = self.review("--parallel", **confirm)
+        failed = self.review("--parallel", PR_REVIEW_MOCK_FAIL_STAGE="judge-duplicates", **confirm)
+        results = [json.loads((work / "final.json").read_text(encoding="utf-8")) for work in (merged, failed)]
+        reports = [(work / "report.md").read_text(encoding="utf-8") for work in (merged, failed)]
+        self.assertEqual([r["complete"] for r in results], [True, True])
+        self.assertEqual([r["finding_counts"]["should-fix"] for r in results], [0, 1])
+        self.assertIn("Also reported as: `app.py:1-3`: AC-2 has no test", reports[0])
+        self.assertNotIn("may be listed twice", reports[0])
+        self.assertIn("the same problem may be listed twice", reports[1])
+        kept = next(f for f in results[0]["findings"] if f["uid"] == "code:C3")
+        self.assertEqual(kept["also_reported_by"], ["intent:I1"])
+        given = json.loads((merged / "inputs" / "judge-duplicates.json").read_text(encoding="utf-8"))["findings"]
+        self.assertFalse({"stage", "agent", "uid", "status"} & set().union(*given), "the comparison is not blinded")
+        with self.subTest("no call when one reviewer has all findings"):
+            self.assertFalse((self.review("--only", "code") / "inputs" / "judge-duplicates.json").exists())
 
     def test_what_an_agent_cannot_do_is_in_the_report(self):
         work = self.review(setup="pr_review.agent_notes = lambda ws, agent: ['this agent has no Git']")
