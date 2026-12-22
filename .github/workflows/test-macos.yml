@@ -1,0 +1,31 @@
+name: Test on macOS
+
+# Separate from test.yml: GitHub often has no free macOS runner and then cancels the job,
+# which would mark a good commit as failed.
+on:
+  schedule:
+    - cron: "17 4 * * 1" # Mondays, 04:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pr-review:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: plugins/pr-review/skills/pr-review
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Check shell syntax with the Bash 3.2 that macOS ships
+        run: for f in scripts/*.sh; do /bin/bash -n "$f"; done
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
