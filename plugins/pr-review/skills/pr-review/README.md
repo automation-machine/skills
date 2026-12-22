@@ -108,14 +108,14 @@ The rules are in the [reviewer output contract](prompts/reviewer-output.md) (ans
 
 ## Install and run
 
-Copy the `pr-review` folder from this repository into your personal skills directory, and link it where each CLI looks for skills:
+Install from the [marketplace](../../../../README.md#install), or copy this folder into your personal skills directory and link it where each CLI looks for skills. From the repository root:
 
 ```sh
-cp -r pr-review ~/.agents/skills/pr-review              # Codex reads ~/.agents/skills
-ln -s ~/.agents/skills/pr-review ~/.claude/skills/pr-review   # Claude Code
+cp -r plugins/pr-review/skills/pr-review ~/.agents/skills/pr-review   # Codex reads ~/.agents/skills
+ln -s ~/.agents/skills/pr-review ~/.claude/skills/pr-review           # Claude Code
 ```
 
-The skill lives in your personal directory, not in the repository under review, so a pull request cannot change the reviewer's own instructions. Below, `<skill-dir>` is that installed directory, for example `~/.agents/skills/pr-review`. Start a new CLI session if the skill is not discovered.
+The skill lives in your personal directory, not in the repository under review, so a pull request cannot change the reviewer's own instructions. Below, `<skill-dir>` is the installed directory, for example `~/.agents/skills/pr-review`. A plugin install puts it under the CLI's plugin cache instead. Start a new CLI session if the skill is not discovered.
 
 ```sh
 python3 <skill-dir>/scripts/pr_review.py --help

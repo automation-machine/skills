@@ -1,0 +1,12 @@
+{
+  "name": "automation-machine",
+  "description": "Agent skills from Automation Machine",
+  "owner": { "name": "Automation Machine" },
+  "plugins": [
+    {
+      "name": "pr-review",
+      "source": "./plugins/pr-review",
+      "description": "Intent-aware review of pull requests and local changes"
+    }
+  ]
+}
