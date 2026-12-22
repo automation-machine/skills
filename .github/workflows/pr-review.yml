@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: automation-machine/skills
-          ref: 827f9754d485d1554c8f607dd5eb18e0ff30f916 # skill version 1.7.3
+          ref: 36503415708c1b35a901f729973ecdbfec0eb85d # skill version 1.7.4
           persist-credentials: false
           path: skill
 
