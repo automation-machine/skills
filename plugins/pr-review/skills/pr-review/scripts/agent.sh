@@ -3,6 +3,7 @@
 # so every stage starts with an empty context.
 #
 #   agent.sh prompt <agent> <workdir>  <prompt-file> <output-file>   run one stage from a prompt file
+#   agent.sh check  <agent> - - -                                    print what this machine keeps the agent from doing
 #   agent.sh review <agent> <repo-dir> <base-ref>    <output-file>   run the CLI's own built-in code review
 #
 # <agent>: claude, codex, copilot or mock.
@@ -34,6 +35,7 @@ if [[ "$agent" != copilot ]]; then
 fi
 
 perm=()
+note=""
 case "$agent" in
   claude)
     # --restricted: files outside the work directory cannot be read, and user and project settings are ignored.
@@ -43,8 +45,16 @@ case "$agent" in
     # answer that the pipeline parses. Bash may run git-ro.sh, and read-only commands inside the work directory.
     perm=(--restricted --safe-mode --no-session-persistence --permission-mode manual --permission-prompts none
           --strict-mcp-config --mcp-config '{"mcpServers":{}}' --disable-slash-commands
-          --tools "Read,Grep,Glob,Bash" --allowedTools Read Grep Glob)
-    for c in "${GIT_RO[@]}"; do perm+=("Bash($c:*)"); done
+          --allowedTools Read Grep Glob)
+    # On Linux, Claude Code hides the token from commands with bubblewrap and socat, and cannot run any command when
+    # they do not work. Then leave Bash out openly, rather than let commands see the token.
+    if [[ "$(uname -s)" == Linux ]] && ! { command -v socat && bwrap --unshare-user --unshare-pid --ro-bind / / true; } > /dev/null 2>&1; then
+      note="Claude reviewers cannot read Git history on this machine: bubblewrap and socat are missing or not allowed to run."
+      perm+=(--tools "Read,Grep,Glob")
+    else
+      for c in "${GIT_RO[@]}"; do perm+=("Bash($c:*)"); done
+      perm+=(--tools "Read,Grep,Glob,Bash")
+    fi
     export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
     # Commands the reviewer runs do not get the sign-in token.
     export CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
@@ -63,6 +73,11 @@ case "$agent" in
     perm+=(--deny-tool write)
     ;;
 esac
+
+if [[ "$mode" == check ]]; then
+  [[ -z "$note" ]] || echo "$note"
+  exit 0
+fi
 
 upper="$(printf '%s' "$agent" | tr '[:lower:]' '[:upper:]')"
 override_var="PR_REVIEW_${upper}_ARGS"
@@ -100,6 +115,7 @@ require() {
 }
 
 cd "$dir"
+exec < /dev/null  # the prompt is an argument; a CLI must not wait for more input
 
 case "$mode:$agent" in
   prompt:claude)

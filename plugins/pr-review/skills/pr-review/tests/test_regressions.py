@@ -352,6 +352,10 @@ class FailureReason(TempDir):
         self.assertEqual(runner.agent_sh("code", "prompt", "claude", self.tmp, "p.md", self.tmp / "out.txt"), 1)
         self.assertIn("API Error: 401", runner.events[-1])
 
+    def test_warning_does_not_hide_the_cause(self):
+        out = pr_review.write(self.tmp / "out.txt", "Failed to authenticate. API Error: 401 Invalid bearer token\n")
+        self.assertIn("401", pr_review.failure_reason("Warning: no input received, proceeding without it.", out))
+
     def test_stderr_codex_log_and_silence(self):
         out = self.tmp / "out.txt"
         self.assertEqual(pr_review.failure_reason("", out), "without a message")
@@ -419,6 +423,7 @@ class Pipeline(TempDir):
 
     def test_full_run_with_uncommitted_changes_deletes_its_snapshots(self):
         (self.repo / "extra.txt").write_text("uncommitted\n", encoding="utf-8")
+        (self.repo / "app.py").write_text("def f(x):\n    return x[2:]\n", encoding="utf-8")
         work = self.review()
         self.assertEqual([n for n in ("base", "before", "head") if (work / n).exists()], [])
         self.assertTrue(json.loads((work / "final.json").read_text(encoding="utf-8"))["complete"])
@@ -560,12 +565,22 @@ class Pipeline(TempDir):
                      ["diff", "app.py", str(secret)], ["diff", "app.py", f"{up}x"], ["diff", "app.py", f"a/{up}x"],
                      ["blame", "--contents", secret.as_posix(), "app.py"], ["blame", f"--contents={secret}", "app.py"],
                      ["blame", "-S", secret.as_posix(), "app.py"], ["log", f"-O{secret}"],
-                     ["ls-files", "-X", secret.as_posix()], ["log", f"--pathspec-from-file={secret}"]):
+                     ["ls-files", "-X", secret.as_posix()], ["log", f"--pathspec-from-file={secret}"],
+                     # shortened and bundled spellings, and an option hidden behind a "--" that is another option's value
+                     ["blame", f"--con={secret}", "app.py"], ["blame", f"--ignore-revs={secret}", "app.py"],
+                     ["blame", f"-wS{secret}", "app.py"], ["ls-files", f"--exclude-fr={secret}"], ["ls-files", f"-oX{secret}"],
+                     ["log", "-S", "--", f"--outpu={secret}"], ["log", "--ext-dif"], ["cat-file", "--textc", "HEAD:app.py"],
+                     ["cat-file", "--text", "HEAD:app.py"], ["diff", f"-O{secret}"], ["log", "--patch source"]):
             with self.subTest("git-ro.sh reads nothing outside the snapshot", args=args):
                 out = subprocess.run([pr_review.review_bash(), script, "-C", "head", *args], capture_output=True, encoding="utf-8")
                 self.assertEqual(out.returncode, 2, out.stdout)
                 self.assertNotIn("outside-secret", out.stdout)
-        for args in (["diff", "HEAD~1..HEAD", "--", "app.py"], ["diff", "HEAD~1...HEAD"], ["blame", "app.py"]):
+        for args in (["diff", "HEAD~1..HEAD", "--", "app.py"], ["diff", "HEAD~1...HEAD"], ["blame", "app.py"],
+                     ["log", "-L", "1,2:app.py"], ["log", "-L1,1:app.py", "--oneline", "-3"], ["log", "-p", "-S", "return", "--", "app.py"],
+                     ["log", "--format=%h %s", "--since=2000-01-01", "-n", "5", "--stat"], ["show", "HEAD:app.py"],
+                     ["diff", "-U10", "-w", "--name-only", "HEAD~1"], ["blame", "-w", "-C", "-L", "1,2", "HEAD", "--", "app.py"],
+                     ["status", "--short"], ["ls-files", "-s"], ["ls-tree", "-r", "--name-only", "HEAD"],
+                     ["cat-file", "-p", "HEAD"], ["rev-parse", "--short", "HEAD"], ["merge-base", "HEAD", "HEAD~1"]):
             with self.subTest("git-ro.sh still answers", args=args):
                 out = subprocess.run([pr_review.review_bash(), script, "-C", "head", *args], capture_output=True, encoding="utf-8")
                 self.assertEqual(out.returncode, 0, out.stderr)
@@ -576,6 +591,9 @@ class Pipeline(TempDir):
         pr_review.write(fake / "claude", '#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n'
                         'echo "gh=$GH_TOKEN mds=$CLAUDE_CODE_DISABLE_CLAUDE_MDS scrub=$CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"\n')
         os.chmod(fake / "claude", 0o755)
+        for tool, code in (("bwrap", 0), ("socat", 0)):
+            pr_review.write(fake / tool, f"#!/bin/sh\nexit {code}\n")
+            os.chmod(fake / tool, 0o755)
         out = self.tmp / "args.txt"
         env = {**os.environ, "PATH": str(fake) + os.pathsep + os.environ["PATH"], "GH_TOKEN": "pipeline-only"}
         env.pop("PR_REVIEW_CLAUDE_ARGS", None)
@@ -588,7 +606,22 @@ class Pipeline(TempDir):
             for flag in ("--restricted", "--safe-mode", "--strict-mcp-config"):
                 self.assertIn(flag, lines)
             self.assertEqual(lines[lines.index("--tools") + 1], "Read,Grep,Glob,Bash")
+            self.assertEqual(lines[lines.index("--permission-mode") + 1], "manual")
+            self.assertEqual(lines[lines.index("--permission-prompts") + 1], "none")
+            allowed = lines[lines.index("--allowedTools") + 1:lines.index("--tools")]
+            self.assertEqual(allowed[:3], ["Read", "Grep", "Glob"])
+            self.assertTrue(allowed[3:] and all(rule.endswith("/runner/git-ro.sh:*)") for rule in allowed[3:]), allowed)
             self.assertEqual(lines[-1], "gh= mds=1 scrub=1")
+        if sys.platform == "linux":
+            with self.subTest("no Bash, and a note, where commands cannot be kept from the token"):
+                pr_review.write(fake / "bwrap", "#!/bin/sh\nexit 1\n")
+                agent = [pr_review.review_bash(), (work / "runner" / "agent.sh").as_posix()]
+                subprocess.run([*agent, "prompt", "claude", work.as_posix(), "p.md", out.as_posix()], env=env, check=True)
+                lines = out.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(lines[lines.index("--tools") + 1], "Read,Grep,Glob")
+                self.assertFalse([line for line in lines if line.startswith("Bash(")])
+                note = subprocess.run([*agent, "check", "claude", "-", "-", "-"], env=env, capture_output=True, text=True).stdout
+                self.assertIn("cannot read Git history", note)
 
     @unittest.skipIf(os.name == "nt", "needs symbolic links")
     def test_links_in_the_change_do_not_lead_out_of_the_snapshot(self):
@@ -597,9 +630,11 @@ class Pipeline(TempDir):
         os.symlink(secret, self.repo / "committed")
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "change")
+        os.symlink(secret, self.repo / "staged")
+        self.git("add", "staged")
         os.symlink(secret, self.repo / "untracked")
         work = self.review("--prepare-only")
-        for name in ("committed", "untracked"):
+        for name in ("committed", "staged", "untracked"):
             with self.subTest(name):
                 self.assertFalse((work / "head" / name).is_symlink())
                 self.assertEqual((work / "head" / name).read_text(encoding="utf-8"), str(secret))

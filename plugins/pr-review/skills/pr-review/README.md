@@ -236,7 +236,7 @@ Use `--intent-agent`, `--code-agent`, `--judge-agent`, `--only`, `--parallel`, `
 
 Environment defaults: `PR_REVIEW_AGENT`, `PR_REVIEW_CODE_REVIEW`, `PR_REVIEW_TIMEOUT`, `PR_REVIEW_RETRIES`, `PR_REVIEW_JUDGE_BATCH`, `PR_REVIEW_WORKDIR`. Model overrides: `PR_REVIEW_CLAUDE_MODEL`, `PR_REVIEW_CODEX_MODEL`, `PR_REVIEW_COPILOT_MODEL`. Effort overrides: `PR_REVIEW_CLAUDE_EFFORT`, `PR_REVIEW_CODEX_EFFORT`, `PR_REVIEW_COPILOT_EFFORT` (a lowercase level the CLI accepts, such as `medium`; passed as `--effort`, `model_reasoning_effort` and `--reasoning-effort`). Codex stages ignore user config, so set its model and effort here rather than in `~/.codex/config.toml`. `final.json` records each CLI's model and effort. `PR_REVIEW_<CLI>_ARGS` replaces that CLI's permission arguments entirely but keeps the model and effort overrides; use only for a deliberately controlled adapter configuration. Arguments may contain sensitive settings and are not recorded.
 
-Codex stages ignore user config/rules, use a read-only sandbox and request high reasoning effort unless `PR_REVIEW_CODEX_EFFORT` says otherwise. Claude stages are [isolated](#isolation-of-claude) from your settings and from files outside the work directory. Copilot disables custom instructions and built-in MCP servers and denies writes. Copilot reviewers may run only `grep`, `ls`, `cat`, `head`, `tail`, `wc` and `runner/git-ro.sh`; Claude reviewers `runner/git-ro.sh` and read-only commands inside the work directory. `git-ro.sh` is a git wrapper limited to history commands that refuses options that write files, run programs or read files outside the snapshot (`--output`, external diff, textconv, `--no-index`). It works only on the review snapshots (`-C base`, `head`, `before` or `sources/<name>`) and points git at the snapshot's own `.git`, so a repository planted inside the PR's files is never used. Plain `git` and `rg` (`--pre` runs a program) are not allowed; custom server permissions depend on the CLI. CLI permissions vary in strength and version; prompts alone do not enforce isolation. Some CLIs may still load instruction files while reading snapshots. The judge cannot recover findings a reviewer never produced.
+Codex stages ignore user config/rules, use a read-only sandbox and request high reasoning effort unless `PR_REVIEW_CODEX_EFFORT` says otherwise. Claude stages are [isolated](#isolation-of-claude) from your settings and from files outside the work directory. Copilot disables custom instructions and built-in MCP servers and denies writes. Copilot reviewers may run only `grep`, `ls`, `cat`, `head`, `tail`, `wc` and `runner/git-ro.sh`; Claude reviewers `runner/git-ro.sh` and read-only commands inside the work directory. `git-ro.sh` is a git wrapper limited to history commands that accepts only options known to be harmless, written in full. Options that write files, run programs or read files outside the snapshot (`--output`, external diff, textconv, `--no-index`) are refused. It works only on the review snapshots (`-C base`, `head`, `before` or `sources/<name>`) and points git at the snapshot's own `.git`, so a repository planted inside the PR's files is never used. Plain `git` and `rg` (`--pre` runs a program) are not allowed; custom server permissions depend on the CLI. CLI permissions vary in strength and version; prompts alone do not enforce isolation. Some CLIs may still load instruction files while reading snapshots. The judge cannot recover findings a reviewer never produced.
 
 ### Isolation of Claude
 
@@ -245,7 +245,7 @@ A reviewed change is untrusted text that may try to steer the reviewer. Each Cla
 - **Files:** `Read`, `Grep`, `Glob` and Bash commands reach only the work directory. Symbolic links in the snapshots are checked out as text (for every agent), so a link cannot lead out of it.
 - **Instructions:** no `CLAUDE.md`, memory, hooks, plugins, skills or MCP servers are loaded, neither yours nor any in the reviewed change. Rules that should govern a review belong in the target branch, where reviewers read them as documents.
 - **Tools:** only `Read`, `Grep`, `Glob` and Bash exist. Whatever would need approval is denied.
-- **Secrets:** commands do not get the sign-in token, and the reviewer process does not get `GH_TOKEN` or `GITHUB_TOKEN`.
+- **Secrets:** commands do not get the sign-in token, and the reviewer process does not get `GH_TOKEN` or `GITHUB_TOKEN`. On Linux this needs `bubblewrap` and `socat` (`sudo apt-get install bubblewrap socat`). Without them Claude reviewers get no Bash, so they cannot read Git history; the review still runs, and "Review context" says so.
 
 Your `settings.json` is ignored too, including a model, `env` or `apiKeyHelper` set there. Choose the model with `--review-model` or `PR_REVIEW_CLAUDE_MODEL`, and set provider variables in the environment. An older Claude Code that does not know these options fails with "unknown option" instead of running without isolation; update it. The setup was tested with 2.1.355. `PR_REVIEW_CLAUDE_ARGS` replaces the command-line options, and with them most of this protection.
 
@@ -351,8 +351,11 @@ jobs:
           persist-credentials: false
           path: skill
 
+      # Claude Code needs bubblewrap and socat to run commands without exposing the token to them.
       - name: Install Claude Code
-        run: npm install --global @anthropic-ai/claude-code@2.1.355
+        run: |
+          sudo apt-get update -qq && sudo apt-get install --yes -qq bubblewrap socat
+          npm install --global @anthropic-ai/claude-code@2.1.355
 
       - name: Review
         working-directory: repo

@@ -41,29 +41,51 @@ case "$sub" in
   *) echo "git-ro: 'git $sub' is not allowed in a review" >&2; exit 2 ;;
 esac
 
+# Only options known to be harmless, spelled in full. A list of forbidden ones would miss spellings: git accepts
+# shortened long options (--con for blame --contents) and bundled short ones (-wS<file>). Not allowed are, among
+# others, options that write a file (--output), run a program (--ext-diff, --textconv, --filters) or read a file
+# anywhere on the machine (--no-index, --contents, --ignore-revs-file, --pathspec-from-file, -O, blame -S, ls-files -X).
+diff_long=" patch no-patch raw stat shortstat numstat dirstat summary compact-summary name-only name-status unified
+ function-context inter-hunk-context minimal patience histogram diff-algorithm word-diff word-diff-regex color no-color
+ color-words find-renames find-copies find-copies-harder no-renames diff-filter pickaxe-regex pickaxe-all
+ ignore-all-space ignore-space-change ignore-space-at-eol ignore-blank-lines ignore-cr-at-eol text binary full-index
+ abbrev relative no-relative no-prefix exit-code quiet cached staged merge-base no-ext-diff no-textconv "
+log_long=" oneline format pretty abbrev-commit no-abbrev-commit follow all branches tags remotes graph decorate no-decorate
+ first-parent merges no-merges reverse max-count skip since after until before author committer grep all-match invert-grep
+ regexp-ignore-case extended-regexp fixed-strings perl-regexp date topo-order date-order author-date-order full-history
+ simplify-merges ancestry-path left-right cherry-pick cherry-mark boundary no-walk source parents children cc "
+diff_short='^-([abcimpqrstuvwzEFPRW]+|[0-9]+|n[0-9]*|U[0-9]+|[MCB][0-9]*%?|[SG].*)$'
+case "$sub" in
+  diff)       long="$diff_long"; short="$diff_short" ;;
+  log|show)   long="$diff_long$log_long"; short="${diff_short%)$}|L.*)$" ;;
+  blame)      long=" porcelain line-porcelain incremental show-email show-name show-number root reverse first-parent abbrev date "
+              short='^-([bcefklnpstw]+|[MC][0-9]*|L.*)$' ;;
+  status)     long=" short branch porcelain long untracked-files ignored renames no-renames "; short='^-([sbvz]+|u[a-z]*)$' ;;
+  merge-base) long=" all octopus independent is-ancestor fork-point "; short='^-a$' ;;
+  rev-parse)  long=" verify quiet short abbrev-ref symbolic symbolic-full-name show-toplevel show-prefix is-shallow-repository "
+              short='^-q$' ;;
+  ls-files)   long=" cached deleted modified others stage unmerged killed ignored exclude-standard full-name error-unmatch eol "
+              short='^-([cdmosuktviz]+)$' ;;
+  ls-tree)    long=" name-only name-status object-only long full-name full-tree format abbrev "; short='^-([drtlz]+)$' ;;
+  cat-file)   long=" batch batch-check batch-all-objects "; short='^-[tpse]$' ;;
+esac
+long="$(printf '%s' "$long" | tr '\n' ' ')"
+
+# Every argument is checked, also after "--": git may read that "--" as the value of the option before it.
 for a in "$@"; do
+  ok=1
   case "$a" in
-    # --output and its abbreviations (git accepts unambiguous prefixes of long options).
-    --o|--o=*|--ou*|--ext-diff|--textconv|--filters|--open-files-in-pager*|--paginate)
-      echo "git-ro: option '$a' is not allowed in a review" >&2; exit 2 ;;
+    --)  ;;
+    --*) name="${a#--}"; name="${name%%=*}"
+         [[ -n "$name" && "$name" != *" "* && "$long" == *" $name "* ]] || ok="" ;;
+    -*)  [[ "$a" =~ $short ]] || ok="" ;;
   esac
-  # Options that read a file named by path, which may be anywhere on the machine.
-  case "$sub:$a" in
-    *:--no-index|*:--pathspec-from*|*:--exclude-from*|ls-files:-X*|blame:--cont*|blame:--ignore-revs-f*|blame:-S*|diff:-O*|log:-O*|show:-O*)
-      echo "git-ro: option '$a' is not allowed in a review" >&2; exit 2 ;;
-  esac
+  [[ -n "$ok" ]] || { echo "git-ro: option '$a' is not allowed in a review (write long options in full)" >&2; exit 2; }
   # git diff compares two plain files, without --no-index too, as soon as one of them is outside the snapshot.
   if [[ "$sub" == diff ]]; then
     case "$a" in
       /*|[A-Za-z]:[/\\]*|\\*|..|../*|*/..|*/../*|..\\*|*\\..\\*)
         echo "git-ro: name paths relative to the snapshot and inside it, not '$a'" >&2; exit 2 ;;
-    esac
-  fi
-  # cat-file accepts any unambiguous prefix of --textconv (from --t) and --filters (from --fi).
-  # diff, log, show and blame accept no shortened form of them, and there --text is a real option.
-  if [[ "$sub" == "cat-file" ]]; then
-    case "$a" in
-      --t*|--fi*) echo "git-ro: option '$a' is not allowed in a review" >&2; exit 2 ;;
     esac
   fi
 done

@@ -749,7 +749,7 @@ def snapshot_uncommitted(ws: Workspace) -> None:
     head = ws.dir / "head"
     patch = subprocess.run(["git", "diff", "--binary", "HEAD"], cwd=ws.repo, capture_output=True).stdout
     if patch.strip():
-        applied = subprocess.run(["git", "apply", "--binary", "--whitespace=nowarn"], cwd=head, input=patch, capture_output=True)
+        applied = subprocess.run(["git", "apply", "--index", "--binary", "--whitespace=nowarn"], cwd=head, input=patch, capture_output=True)
         if applied.returncode != 0:
             raise SystemExit("Could not copy uncommitted changes into the review worktree:\n"
                              + applied.stderr.decode(errors="replace") + "\nUse --committed-only to review commits only.")
@@ -765,7 +765,8 @@ def snapshot_uncommitted(ws: Workspace) -> None:
         elif src.is_file():
             shutil.copy2(src, dst)
     git(head, "add", "-A")
-    for rel in links:  # recorded as the link it is, although head/ holds it as text
+    # head/ holds links as text; record the untracked ones as links ("apply --index" did so for the others).
+    for rel in links:
         blob = git(head, "hash-object", "-w", "--no-filters", "--", rel).strip()
         git(head, "update-index", "--cacheinfo", f"120000,{blob},{rel}")
     if not git(head, "status", "--porcelain").strip():
@@ -1253,14 +1254,14 @@ def is_temporary(message: str) -> bool:
 
 def failure_reason(stderr: str, out: Path) -> str:
     """Why a CLI failed. Some print the cause, such as a rejected sign-in, as their answer and nothing on stderr."""
-    if (stderr or "").strip():
-        return redact(stderr.strip()[:300])
+    lines = [final_error(stderr or "")]
     for path in (out, out.with_name(out.name + ".log")):  # Codex writes its messages to the .log file
         if path.is_file():
-            reason = final_error(path.read_text(encoding="utf-8", errors="replace"))
-            if reason:
-                return redact(reason[:200])
-    return "without a message"
+            lines.append(final_error(path.read_text(encoding="utf-8", errors="replace")))
+    lines = [line for line in lines if line]
+    # A line that names an error, before a mere warning.
+    named = [line for line in lines if ERROR_LINE.match(line) or PERMANENT.search(line) or TEMPORARY.search(line)]
+    return redact((named or lines or ["without a message"])[0][:300])
 
 
 def first_error_line(text: str) -> str:
@@ -1794,6 +1795,15 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
+def agent_notes(ws: Workspace, agent: str) -> list[str]:
+    """What this machine keeps the agent from doing, as agent.sh finds out."""
+    try:
+        script = (ws.dir / "runner" / "agent.sh").as_posix()
+        return run_tree([review_bash(), script, "check", agent, "-", "-", "-"], timeout=30).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+
 def cli_versions(agents: set[str]) -> dict[str, str]:
     """Built-in reviewers change between CLI versions, so record them for comparing runs."""
     versions = {}
@@ -1812,6 +1822,7 @@ def cli_versions(agents: set[str]) -> dict[str, str]:
 def review(ws: Workspace, args: argparse.Namespace) -> int:
     started = time.monotonic()
     runner = Runner(ws, args.timeout, max(0, args.retries))
+    reported = len(ws.warnings)
     for w in ws.warnings:
         runner.status(f"warning: {w}")
 
@@ -1820,6 +1831,10 @@ def review(ws: Workspace, args: argparse.Namespace) -> int:
               for stage in ("intent", "code") if args.only in (None, stage)}
     agents["judge"] = args.judge_agent or default
     ws.versions = cli_versions(set(agents.values()))
+    for agent in sorted(set(agents.values())):
+        ws.warnings += agent_notes(ws, agent)
+    for w in ws.warnings[reported:]:
+        runner.status(f"warning: {w}")
 
     def collect(stage: str, data: dict | None) -> list[dict]:
         return [normalize_finding(raw, stage, agents.get(stage, default), i)
