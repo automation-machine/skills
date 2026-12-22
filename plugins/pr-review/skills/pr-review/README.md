@@ -267,11 +267,11 @@ Results differ between CLIs. In the trial on one merged PR with a known defect, 
 
 ## Run in GitHub Actions
 
-> **Not yet tested on a real pull request.** Try this example on a low-risk PR first.
+> Tested on 2026-12-22 with Claude Code 2.1.355 and a Claude subscription, on one small PR in this repository. The other agents have not been tested in GitHub Actions.
 
 The pipeline can review a PR in CI. This workflow starts when someone adds the label `pr-review`, or by hand with a PR number. It shows the report in the job summary and saves it as an artifact. It does not comment on the PR.
 
-1. Run `claude setup-token` on your own machine and save the token as the repository secret `CLAUDE_CODE_OAUTH_TOKEN`. Reviews then use your Claude subscription and count toward its usage limits. For an API key or another agent, see [Sign-in for each agent](#sign-in-for-each-agent).
+1. Run `claude setup-token` on your own machine and save the token, on one line without spaces, as the repository secret `CLAUDE_CODE_OAUTH_TOKEN`. Reviews then use your Claude subscription and count toward its usage limits. For an API key or another agent, see [Sign-in for each agent](#sign-in-for-each-agent).
 2. Create the label `pr-review`.
 3. Save the workflow as `.github/workflows/pr-review.yml` on the default branch. Replace `<commit SHA>` with a full commit SHA of this repository that has skill version 1.7.4 or later.
 
