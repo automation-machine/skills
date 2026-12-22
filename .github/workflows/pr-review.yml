@@ -44,12 +44,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: automation-machine/skills
-          ref: e76a5688d6aecdda22d4840c9d6a0e9ad424b16a # skill version 1.11.0
+          ref: 02fdf80c4eb20f5414601f17966b6ecc998c3909 # skill version 1.11.0
           persist-credentials: false
           path: skill
 
+      # Claude Code needs bubblewrap and socat to run commands without exposing the token to them.
       - name: Install Claude Code
-        run: npm install --global @anthropic-ai/claude-code@2.1.355
+        run: |
+          sudo apt-get update -qq && sudo apt-get install --yes -qq bubblewrap socat
+          npm install --global @anthropic-ai/claude-code@2.1.355
 
       - name: Review
         working-directory: repo
