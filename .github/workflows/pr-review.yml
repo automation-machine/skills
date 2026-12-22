@@ -1,0 +1,76 @@
+name: PR review
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+
+permissions: # read only: the job cannot comment, approve or push
+  actions: read
+  checks: read
+  contents: read
+  pull-requests: read
+  statuses: read
+
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number || inputs.pr }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'pr-review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PR: ${{ github.event.pull_request.number || inputs.pr }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Refuse pull requests from forks
+        run: |
+          fork=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json isCrossRepository --jq .isCrossRepository)
+          [[ "$fork" == false ]] || { echo "::error::Pull requests from forks are not reviewed here."; exit 1; }
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          path: repo
+
+      # A pinned version, never the PR's own copy.
+      - uses: actions/checkout@v7
+        with:
+          repository: automation-machine/skills
+          ref: 2aa65e740a26fdc12e915d91a6c164367f3d259d # skill version 1.7.2
+          persist-credentials: false
+          path: skill
+
+      - name: Install Claude Code
+        run: npm install --global @anthropic-ai/claude-code@2.1.355
+
+      - name: Review
+        working-directory: repo
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          code=0
+          python3 ../skill/plugins/pr-review/skills/pr-review/scripts/pr_review.py "$PR" \
+            --agent claude --no-auto-context --workdir "$RUNNER_TEMP/pr-review" || code=$?
+          cat "$RUNNER_TEMP"/pr-review/*/report.md >> "$GITHUB_STEP_SUMMARY" || true
+          if [[ $code == 2 ]]; then
+            echo "::warning::The review is incomplete; the report says why."
+            code=0
+          fi
+          exit "$code"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: pr-review-${{ env.PR }}
+          path: |
+            ${{ runner.temp }}/pr-review/*/report.md
+            ${{ runner.temp }}/pr-review/*/final.json
+            ${{ runner.temp }}/pr-review/*/status.txt
