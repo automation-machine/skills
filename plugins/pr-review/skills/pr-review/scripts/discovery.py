@@ -160,11 +160,28 @@ def inventory(root: Path, ref: str = 'HEAD') -> list[str]:
     return subprocess.check_output(['git', 'ls-tree', '-rz', '--name-only', ref], cwd=root).decode().split('\0')[:-1]
 
 
+def linked_documents(root: Path, docs: list[str]) -> dict[str, str]:
+    """Documents that are symbolic links, with the path in the repository that each names ('' if outside it).
+
+    Snapshots hold a link as a text file with the target's path, so only git knows that it is a link.
+    """
+    entries = subprocess.check_output(['git', 'ls-tree', '-rz', 'HEAD'], cwd=root).decode().split('\0')[:-1]
+    links = {entry.split('\t', 1)[1] for entry in entries if entry.startswith('120000 ')}
+    result = {}
+    for f in docs:
+        if f in links:
+            target = os.readlink(root / f) if (root / f).is_symlink() else text_file(root, f)
+            path = os.path.normpath(PurePosixPath(f).parent / target).replace(os.sep, '/')
+            result[f] = '' if path.startswith(('/', '../')) or path == '..' or ':' in path else path
+    return result
+
+
 def discover(root: Path, files: list[str], changed: list[str], claims: str = '') -> dict:
     """Inventory everything; rank a bounded reading list without discarding the rest."""
     docs = [f for f in files if document(f) and not historical(f)]
     known = set(files)
-    contents = {f: text_file(root, f) for f in docs}
+    links = linked_documents(root, docs)
+    contents = {f: '' if f in links else text_file(root, f) for f in docs}
     reasons: dict[str, set[str]] = {}
     missing, external = [], []
 
@@ -187,6 +204,9 @@ def discover(root: Path, files: list[str], changed: list[str], claims: str = '')
     while set(reasons) - visited:
         for f in sorted(set(reasons) - visited):
             visited.add(f)
+            if f in links:  # what governs is the document it names
+                for why in list(reasons[f]):
+                    select(links[f], f'{why} (through the link {f})')
             for target in LINK.findall(contents[f]):
                 target = unquote(target.split('#', 1)[0])
                 if not target:
@@ -234,7 +254,7 @@ def discover(root: Path, files: list[str], changed: list[str], claims: str = '')
         not any('entry point' in r for r in reasons[f]),
         not any('linked active' in r for r in reasons[f]),
         not ('openspec/specs/' in f), f))
-    unread = [f for f in docs if (root / f).is_symlink() or (root / f).is_file() and (root / f).stat().st_size > 1_000_000]
+    unread = [f for f in docs if f in links and links[f] not in contents or (root / f).is_file() and (root / f).stat().st_size > 1_000_000]
     return {'documents': docs, 'priority': [{'path': f, 'reasons': sorted(reasons[f])} for f in priority],
             'canonical_specs': specs, 'active_change_documents': active,
             'missing_links': missing, 'external_links': external,

@@ -82,9 +82,10 @@ for a in "$@"; do
   esac
   [[ -n "$ok" ]] || { echo "git-ro: option '$a' is not allowed in a review (write long options in full)" >&2; exit 2; }
   # git diff compares two plain files, without --no-index too, as soon as one of them is outside the snapshot.
+  # Windows reads / and \ alike, also mixed in one path.
   if [[ "$sub" == diff ]]; then
-    case "$a" in
-      /*|[A-Za-z]:[/\\]*|\\*|..|../*|*/..|*/../*|..\\*|*\\..\\*)
+    case "${a//\\//}" in
+      /*|[A-Za-z]:*|..|../*|*/..|*/../*)
         echo "git-ro: name paths relative to the snapshot and inside it, not '$a'" >&2; exit 2 ;;
     esac
   fi

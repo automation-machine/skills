@@ -555,6 +555,10 @@ class Pipeline(TempDir):
                 out = subprocess.run([pr_review.review_bash(), script, "-C", snapshot, "log", "--format=%s"],
                                      capture_output=True, encoding="utf-8")
                 self.assertEqual((out.stdout.strip(), out.returncode), ("change", 0), out.stderr)
+        if os.name == "posix":
+            with self.subTest("git-ro.sh runs by its path, as the prompt says"):
+                out = subprocess.run([script, "-C", "head", "log", "--format=%s", "-1"], capture_output=True, text=True)
+                self.assertEqual((out.stdout.strip(), out.returncode), ("change", 0), out.stderr)
         with self.subTest("git-ro.sh stays inside the snapshots"):
             out = subprocess.run([pr_review.review_bash(), script, "-C", self.repo.as_posix(), "log"], capture_output=True)
             self.assertEqual(out.returncode, 2)
@@ -563,6 +567,7 @@ class Pipeline(TempDir):
         up = "../" * 12
         for args in (["diff", "--no-index", "app.py", secret.as_posix()], ["diff", "app.py", secret.as_posix()],
                      ["diff", "app.py", str(secret)], ["diff", "app.py", f"{up}x"], ["diff", "app.py", f"a/{up}x"],
+                     ["diff", "app.py", "a/..\\../..\\../x"], ["diff", "app.py", "a\\../..\\x"], ["diff", "app.py", "C:x"],
                      ["blame", "--contents", secret.as_posix(), "app.py"], ["blame", f"--contents={secret}", "app.py"],
                      ["blame", "-S", secret.as_posix(), "app.py"], ["log", f"-O{secret}"],
                      ["ls-files", "-X", secret.as_posix()], ["log", f"--pathspec-from-file={secret}"],
@@ -642,6 +647,47 @@ class Pipeline(TempDir):
                 self.assertTrue(tree.startswith("120000 "), tree)
         status = subprocess.run(["git", "status", "--porcelain"], cwd=work / "head", capture_output=True, text=True).stdout
         self.assertEqual(status, "")
+
+    def commit_link(self, name, target):
+        """Commit a symbolic link, also where the file system has none."""
+        blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.repo, input=target.encode(),
+                              capture_output=True, check=True).stdout.decode().strip()
+        self.git("update-index", "--add", "--cacheinfo", f"120000,{blob},{name}")
+        self.git("commit", "-q", "-m", "link")
+        self.git("reset", "-q", "--hard")
+
+    def test_linked_documents_are_followed_inside_the_snapshot_and_disclosed_outside_it(self):
+        self.git("checkout", "-q", "main")
+        self.commit({"docs/rules.md": "# Rules\nSee [more](more.md).\n", "docs/more.md": "# More\n"})
+        self.commit_link("AGENTS.md", "docs/rules.md")
+        self.commit_link("CLAUDE.md", "../outside.md")
+        info = json.loads((self.review("--prepare-only") / "meta" / "discovery.json").read_text(encoding="utf-8"))
+        reasons = {item["path"]: item["reasons"] for item in info["priority"]}
+        self.assertIn("repository or affected-module entry point (through the link AGENTS.md)", reasons["docs/rules.md"])
+        self.assertIn("linked from docs/rules.md", reasons["docs/more.md"])
+        self.assertEqual(info["unread_documents"], ["CLAUDE.md"])
+        self.assertIn("Not read automatically (symlink or oversized): CLAUDE.md", info["limitations"])
+
+    def test_links_in_other_repositories_stay_text(self):
+        self.git("checkout", "-q", "main")
+        self.commit_link("link", "../secret.txt")
+        sibling = self.tmp / "sibling"
+        subprocess.run(["git", "clone", "-q", str(self.repo), str(sibling)], check=True, capture_output=True)
+        ws = pr_review.Workspace()
+        ws.dir = self.tmp / "ws"
+        (ws.dir / "sources").mkdir(parents=True)
+        budget = pr_review.Budget(60)
+        pr_review.snapshot_local(ws, "local", sibling, budget)
+        pr_review.snapshot_remote(ws, "remote", str(self.repo), budget)
+        for name in ("local", "remote"):
+            with self.subTest(name):
+                link = ws.dir / "sources" / name / "link"
+                self.assertFalse(link.is_symlink())
+                self.assertEqual(link.read_text(encoding="utf-8"), "../secret.txt")
+
+    def test_what_an_agent_cannot_do_is_in_the_report(self):
+        work = self.review(setup="pr_review.agent_notes = lambda ws, agent: ['this agent has no Git']")
+        self.assertIn("this agent has no Git", (work / "report.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

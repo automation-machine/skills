@@ -845,7 +845,9 @@ def prepare(ws: Workspace, args: argparse.Namespace) -> None:
     runner_script = ws.dir / 'runner' / 'agent.sh'
     runner_script.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(AGENT_SH, runner_script)
-    shutil.copy(SKILL_DIR / 'scripts' / 'git-ro.sh', ws.dir / 'runner' / 'git-ro.sh')
+    git_ro = ws.dir / 'runner' / 'git-ro.sh'
+    shutil.copyfile(SKILL_DIR / 'scripts' / 'git-ro.sh', git_ro)
+    git_ro.chmod(0o755)  # reviewers run it by its path; the installed skill may lack the executable bit
     write(ws.dir / 'runner' / 'mock_agent.py', (SKILL_DIR / 'scripts' / 'mock_agent.py').read_text(encoding='utf-8'))
 
     for name, ref in (("base", ws.base_sha), ("head", ws.head_sha), ("before", ws.merge_base)):
