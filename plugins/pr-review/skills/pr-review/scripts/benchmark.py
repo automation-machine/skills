@@ -53,6 +53,7 @@ def evaluate(manifest, parent):
                                        if not totals['unadjudicated_confirmed_findings'] else None)
     totals['recall_after_judge'] = totals['detected_defects'] / totals['known_defects'] if totals['known_defects'] else None
     totals['mean_elapsed_seconds'] = sum(elapsed) / len(elapsed) if elapsed else None
+    totals['median_elapsed_seconds'] = sorted(elapsed)[len(elapsed) // 2] if elapsed else None
     totals['total_cost'] = sum(costs) if len(costs) == totals['cases'] else None
     totals['adjudication_kind'] = adjudication_kind
     totals['provisional'] = bool(totals['unadjudicated_findings'] or totals['incomplete_reviews']
