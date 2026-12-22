@@ -95,10 +95,18 @@ class Deduplicate(unittest.TestCase):
         self.assertEqual(self.kept(finding("blocker", "high", same_problem=1), finding("decision", "high", needs_decision=True, **same)),
                          {"blocker", "decision"})
 
-    def test_a_reviewer_cannot_group_findings_itself(self):
-        f = pr_review.normalize_finding({"id": "C1", "same_problem": 1, "part": ["x"], "also_reported_by": ["y"]}, "code", "mock", 1)
-        self.assertFalse({"same_problem", "also_reported_by"} & set(f))
-        self.assertIsNone(f["part"])
+    def test_a_plain_duplicate_follows_its_finding_into_a_group(self):
+        for stage in ("external", "code"):  # also when the same reviewer wrote the plain duplicate
+            with self.subTest(stage):
+                self.assertEqual(self.kept(
+                    finding("intent", "high", stage="intent", file="README.md", claim="Other words.", same_problem=1),
+                    finding("code", "medium", same_problem=1), finding("copy", "low", stage=stage)), {"intent"})
+
+    def test_a_decision_names_what_was_collapsed_into_it(self):
+        decision = finding("a", "high", stage="intent", needs_decision=True, source={}, same_problem=1)
+        pr_review.deduplicate([decision, finding("b", "medium", needs_decision=True, file="b.py", claim="Second\nview.",
+                                                 same_problem=1)])
+        self.assertIn("Also reported as: `b.py:1-3`: Second view.", pr_review.render_finding(decision))
 
     def test_group_format(self):
         def errors(*groups):
@@ -745,6 +753,17 @@ class Pipeline(TempDir):
         self.assertFalse({"stage", "agent", "uid", "status"} & set().union(*given), "the comparison is not blinded")
         with self.subTest("no call when one reviewer has all findings"):
             self.assertFalse((self.review("--only", "code") / "inputs" / "judge-duplicates.json").exists())
+
+    def test_an_answer_cannot_say_what_may_be_collapsed(self):
+        ws = pr_review.Workspace()
+        ws.dir = self.tmp
+        runner = pr_review.Runner(ws, 30)
+        raw = {"id": "X1", "claim": "c", "evidence": "e", "type": "bug", "impact": "low", "origin": "introduced",
+               "part": 2, "same_problem": 1, "also_reported_by": ["x"]}
+        answer = "```json\n" + json.dumps({"summary": "", "not_checked": [], "findings": [raw]}) + "\n```"
+        runner.agent_sh = lambda *args: pr_review.write(args[-1], answer) and 0
+        data = runner.call("mock", "external", self.tmp / "p.md", "findings")
+        self.assertFalse(set(pr_review.PIPELINE_FIELDS) & set(data["findings"][0]))
 
     def test_what_an_agent_cannot_do_is_in_the_report(self):
         work = self.review(setup="pr_review.agent_notes = lambda ws, agent: ['this agent has no Git']")

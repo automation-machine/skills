@@ -59,6 +59,8 @@ ORIGINS = {"introduced", "pre-existing"}
 VERDICTS = {"confirmed", "refuted", "uncertain"}
 PUBLIC_FIELDS = ("lens", "type", "impact", "origin", "file", "line_start", "line_end",
                  "claim", "evidence", "source", "needs_decision", "resolution", "decision")
+# What the pipeline adds to a finding to decide what may be collapsed; an agent's answer cannot set it.
+PIPELINE_FIELDS = ("part", "same_problem", "same_problem_reason", "also_reported_as", "also_reported_by")
 # Types that ask a human to choose; with needs_decision, these findings must state the decision itself.
 DECISION_TYPES = {"broken-premise", "doc-conflict", "question"}
 
@@ -1057,6 +1059,10 @@ class Runner:
             hint = '' if data is not None else first_error_line(text)
             self.status(f"{stage}: FAILED ({validate_result(data, key, stage)}{'; ' + hint if hint else ''}; see out/{stage}.txt)")
             return None
+        if key == "findings":
+            for f in data[key]:
+                for field in PIPELINE_FIELDS:
+                    f.pop(field, None)
         self.stages[stage] = "complete"
         write(self.ws.dir / "parsed" / f"{stage}.json", json.dumps(data, indent=2))
         self.status(f"{stage}: done")
@@ -1292,9 +1298,7 @@ def normalize_finding(raw: dict, stage: str, agent: str, index: int) -> dict:
     def pick(field, allowed, default):
         value = str(raw.get(field, default)).lower()
         return value if value in allowed else default
-    # Only the pipeline says what may be collapsed; an answer cannot.
-    f = {k: v for k, v in raw.items() if k not in ("same_problem", "same_problem_reason", "also_reported_as", "also_reported_by")}
-    f["part"] = raw["part"] if isinstance(raw.get("part"), int) else None
+    f = dict(raw)
     f.update(uid=f"{stage}:{raw.get('id') or index}", stage=stage, agent=agent,
              type=pick("type", TYPES, "question"), impact=pick("impact", IMPACTS, "low"),
              origin=pick("origin", ORIGINS, "introduced"), needs_decision=bool(raw.get("needs_decision")),
@@ -1450,22 +1454,28 @@ def deduplicate(findings: list[dict]) -> list[dict]:
     Findings in one `same_problem` group are worded differently, so only an agent's comparison says that they are
     the same. Such a group takes one finding from each reviewer: a reviewer that listed two problems meant two.
     """
-    kept: list[dict] = []
-    authors: dict[str, set[tuple]] = {}
+    similar: list[list[dict]] = []  # each: the finding that stays, then what it covers
     for f in sorted(findings, key=report_order):
-        dup = next((k for k in kept if duplicates(k, f) and absorbs(k, f)), None)
-        if not dup and f.get("same_problem"):
-            dup = next((k for k in kept if k.get("same_problem") == f["same_problem"] and absorbs(k, f)
-                        and reviewer(f) not in authors[k["uid"]]), None)
-            if dup:
-                dup.setdefault("also_reported_as", []).append({"uid": f["uid"], "location": location(f), "claim": f.get("claim")})
-        if dup:
-            dup.setdefault("also_reported_by", []).append(f["uid"])
-            authors[dup["uid"]].add(reviewer(f))
+        same = next((s for s in similar if duplicates(s[0], f) and absorbs(s[0], f)), None)
+        if same:
+            same.append(f)
         else:
-            kept.append(f)
-            authors[f["uid"]] = {reviewer(f)}
-    return kept
+            similar.append([f])
+    kept: list[list[dict]] = []
+    for s in similar:  # still in report order; s moves as a whole, so what it covers does not reappear
+        f = s[0]
+        same = next((k for k in kept if f.get("same_problem") and k[0].get("same_problem") == f["same_problem"]
+                     and all(absorbs(k[0], x) for x in s) and not {*map(reviewer, k)} & {*map(reviewer, s)}), None)
+        if same:
+            same += s
+            same[0].setdefault("also_reported_as", []).append(
+                {"uid": f["uid"], "location": location(f), "claim": f.get("claim")})
+        else:
+            kept.append(s)
+    for f, *covered in kept:
+        if covered:
+            f["also_reported_by"] = [x["uid"] for x in covered]
+    return [k[0] for k in kept]
 
 
 def match_problems(runner: Runner, agent: str, findings: list[dict]) -> None:
