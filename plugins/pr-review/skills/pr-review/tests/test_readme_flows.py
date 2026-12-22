@@ -3,6 +3,8 @@
 When one of these fails, update the diagram or the code so that they agree again.
 """
 
+from __future__ import annotations
+
 import itertools
 import re
 import sys

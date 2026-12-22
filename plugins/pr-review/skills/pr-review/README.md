@@ -193,7 +193,7 @@ Before version 1.3, every missing source and `not-checked` check made the review
 
 An incomplete review (failed stages, a changed PR head, nonexistent cited sources or a missing store) prefixes its headline with "Review incomplete.", in `report.md` and in `final.json` alike.
 
-The existing disposition rule is unchanged: confirmed introduced high/critical findings block; medium-impact findings are "should fix" and remain distinct from optional nits. Pre-existing and uncertain findings are labelled notes. Counts exclude refuted/withdrawn findings and collapse duplicates; they include all nits even when only the first five are displayed, with the omission stated. The recommendation is advisory, not a submitted GitHub verdict, and does not certify tests or other repository merge requirements.
+The existing disposition rule is unchanged: confirmed introduced high/critical findings block; medium-impact findings are "should fix" and remain distinct from optional nits. Pre-existing and uncertain findings are labelled notes. Counts exclude refuted/withdrawn findings and collapse duplicates into the one that weighs most in the report (a confirmed finding is never collapsed into an unverified note, and an unverified high or critical concern stays unless a blocker covers it); they include all nits even when only the first five are displayed, with the omission stated. The recommendation is advisory, not a submitted GitHub verdict, and does not certify tests or other repository merge requirements.
 
 Reviewer prompts carry an output contract: the exact finding fields and allowed values, the activated check IDs to use for coverage, one exact file per cited source, and what counts as missing context (unavailable documents, not approval status or ticket discussions). When an answer contains the stage's JSON but breaks the contract, the same agent gets one format-only repair pass listing every problem, recorded in `final.json`. Output without the stage's JSON, such as a CLI error, is never repaired, so a review cannot be invented from nothing.
 
@@ -210,13 +210,15 @@ Each run prints `WORKDIR <path>` and `REPORT <path>`. The workspace retains:
 | `base/`, `before/`, `head/` | Current target policy, merge-base behavior, and proposed state (deleted after the run unless `--keep-snapshots`) |
 | `templates/`, `runner/`, `prompts/`, `inputs/`, `out/`, `parsed/`, `status.txt` | Pinned prompts and adapter, stage inputs, responses and progress |
 
-The source checkout, index, local branches and worktree registrations remain intact. Independent review clones share the source object database read-only, so retain the source repository and its objects for later history inspection. After the run, the `base/`, `before/`, `head/` and `sources/` checkouts are deleted; `meta/`, the prompts, stage outputs, `report.md` and `final.json` stay. Pass `--keep-snapshots` to keep the checkouts, for example to inspect evidence. `--prepare-only` always keeps them. Delete old work directories under `$PR_REVIEW_WORKDIR` (default: the system temp directory's `pr-review/`) when you no longer need their reports.
+The source checkout, index, local branches and worktree registrations remain intact. Independent review clones share the source object database read-only, so retain the source repository and its objects for later history inspection. After the run, the `base/`, `before/`, `head/` and `sources/` checkouts are deleted; `meta/`, the prompts, stage outputs, `report.md` and `final.json` stay. A checkout that cannot be deleted is named in `status.txt`. Pass `--keep-snapshots` to keep the checkouts, for example to inspect evidence. `--prepare-only` always keeps them. Delete old work directories under `$PR_REVIEW_WORKDIR` (default: the system temp directory's `pr-review/`) when you no longer need their reports.
 
 Exit codes: `0` means a complete advisory report (which may contain blocking findings), preparation completed, or approved posting succeeded; `2` means a partial report with incomplete review; `1` means an execution failure. Missing/failed reviewers, malformed responses, omitted required checks from either selected reviewer, cited governing sources that do not exist, an unavailable OpenSpec store for a store-only project, failed judges (the report states how many findings were not judged) and changed PR heads make the review incomplete and cannot yield an approval. Each selected reviewer supplies its own artifact and cross-artifact coverage; another reviewer or a normalized external review cannot fill its omissions. No findings is not proof of no defects.
 
 ## Review engines and controls
 
 `--code-review own` is the default. `auto` currently means the same. Explicit `builtin` tries Codex's reviewer against the pinned base, normalizes output and falls back with a note on failure. Claude's installed `/code-review` plugin is PR-oriented and is not used as a local snapshot adapter. Built-in adapters must be validated with controlled fixtures before enabling them automatically.
+
+A stage that exceeds `--timeout` is stopped together with every process it started; interrupting the pipeline stops all running stages the same way.
 
 Use `--intent-agent`, `--code-agent`, `--judge-agent`, `--only`, `--parallel`, `--external`, `--rounds`, `--judge-batch` and `--timeout` to select stages and bounds. A different judge model is an experiment to measure, not a guarantee of independence.
 
@@ -247,7 +249,7 @@ Each stage then starts its own CLI process with read-only permissions. These set
 
 A host that cannot start the pipeline reports the denied step and stops. It does not review the change itself.
 
-On Windows, run the Python launcher from the repository root in PowerShell or Git Bash. Use a Windows Python installation and put Git for Windows on `PATH`. The launcher selects the Bash installed alongside Git, even when Windows also provides a WSL Bash shim. The reviewer CLI must be available to Git Bash. The headless reviewer still needs read access to the review snapshot under its configured sandbox. If that access is denied, check the per-stage log and the host sandbox setup before retrying.
+On Windows, run the Python launcher from the repository root in PowerShell or Git Bash. Use a Windows Python installation (`python`; `python3` is often only a Microsoft Store shortcut) and put Git for Windows on `PATH`. The launcher selects the Bash installed alongside Git, even when Windows also provides a WSL Bash shim. The reviewer CLI must be available to Git Bash. The headless reviewer still needs read access to the review snapshot under its configured sandbox. If that access is denied, check the per-stage log and the host sandbox setup before retrying.
 
 On an [MXC-compatible Windows host](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility), use MXC if the legacy sandbox denies access to the review snapshot. This PowerShell example selects MXC for one review and keeps the Codex reviewers read-only. Replace `294` with the PR number and adjust the skill path if needed.
 
@@ -262,6 +264,119 @@ try {
 ```
 
 Results differ between CLIs. In the trial on one merged PR with a known defect, the Codex reviewers found the defect in all three runs. The Claude and Copilot reviewers missed it in every run, while agreeing with Codex on the documentation and decision findings. Choose the code reviewer deliberately, for example `--code-agent codex`, and treat one PR as anecdote, not accuracy.
+
+## Run in GitHub Actions
+
+> **Not yet tested on a real pull request.** Try this example on a low-risk PR first.
+
+The pipeline can review a PR in CI. This workflow starts when someone adds the label `pr-review`, or by hand with a PR number. It shows the report in the job summary and saves it as an artifact. It does not comment on the PR.
+
+1. Run `claude setup-token` on your own machine and save the token as the repository secret `CLAUDE_CODE_OAUTH_TOKEN`. Reviews then use your Claude subscription and count toward its usage limits. For an API key or another agent, see [Sign-in for each agent](#sign-in-for-each-agent).
+2. Create the label `pr-review`.
+3. Save the workflow as `.github/workflows/pr-review.yml` on the default branch. Replace `<commit SHA>` with a full commit SHA of this repository that has skill version 1.7.2 or later.
+
+```yaml
+name: PR review
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+
+permissions: # read only: the job cannot comment, approve or push
+  actions: read
+  checks: read
+  contents: read
+  pull-requests: read
+  statuses: read
+
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number || inputs.pr }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'pr-review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PR: ${{ github.event.pull_request.number || inputs.pr }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Refuse pull requests from forks
+        run: |
+          fork=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json isCrossRepository --jq .isCrossRepository)
+          [[ "$fork" == false ]] || { echo "::error::Pull requests from forks are not reviewed here."; exit 1; }
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          path: repo
+
+      # A pinned version, never the PR's own copy.
+      - uses: actions/checkout@v7
+        with:
+          repository: automation-machine/skills
+          ref: <commit SHA>
+          persist-credentials: false
+          path: skill
+
+      - name: Install Claude Code
+        run: npm install --global @anthropic-ai/claude-code@2.1.355
+
+      - name: Review
+        working-directory: repo
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          code=0
+          python3 ../skill/plugins/pr-review/skills/pr-review/scripts/pr_review.py "$PR" \
+            --agent claude --no-auto-context --workdir "$RUNNER_TEMP/pr-review" || code=$?
+          cat "$RUNNER_TEMP"/pr-review/*/report.md >> "$GITHUB_STEP_SUMMARY" || true
+          if [[ $code == 2 ]]; then
+            echo "::warning::The review is incomplete; the report says why."
+            code=0
+          fi
+          exit "$code"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: pr-review-${{ env.PR }}
+          path: |
+            ${{ runner.temp }}/pr-review/*/report.md
+            ${{ runner.temp }}/pr-review/*/final.json
+            ${{ runner.temp }}/pr-review/*/status.txt
+```
+
+**Review only PRs from people you trust.** Text in a PR can try to steer the reviewer, whose read access is not limited to the work directory. In the worst case the report could contain the token or key, and artifacts are not masked. The example therefore refuses forks. Do not switch it to `pull_request_target`. If a token or key may have leaked, revoke it at once; give an API key a low spending limit. In a public repository, the summary and the artifact are public too.
+
+**Keep it advisory.** A green job means that a report was produced, not that the PR is good: the job passes when the report has blockers or is incomplete. Do not make it a required check.
+
+**Posting still needs a person.** Read the report first. To post it, download the artifact, keep `report.md` and `final.json` in the same directory, and follow [Posting](#posting).
+
+`--no-auto-context` is set because the workflow's token normally cannot read your other private repositories. Name a public or separately checked-out repository with `--context-source` when the review needs it.
+
+### Sign-in for each agent
+
+The secret belongs to the agent you choose, not to this skill:
+
+| Agent | With a subscription | With an API key |
+|---|---|---|
+| Claude Code | `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` (Pro, Max, Team or Enterprise; valid for one year) | `ANTHROPIC_API_KEY` |
+| Copilot CLI | `COPILOT_GITHUB_TOKEN`: a fine-grained personal access token with the "Copilot Requests" permission | None |
+| Codex | The `auth.json` file from `codex login`; private repositories only, and more work to maintain (see below) | `CODEX_API_KEY` |
+
+- **Set only one for Claude Code.** If both are set, the API key is used and billed.
+- **A subscription token belongs to one person.** Everyone who can start the workflow uses that person's subscription. For a shared or organization-wide setup, prefer an API key.
+- **Codex with a subscription** refreshes its login during a run, so the updated `auth.json` must be saved after each job and never shared by jobs that run at the same time. OpenAI recommends an API key for automation and warns against using `auth.json` in public repositories. See [OpenAI's guide](https://learn.chatgpt.com/docs/auth/ci-cd-auth).
+
+To use another agent, change the secret, the install step and `--agent`. Only the Claude Code variant is written out above. See also the guides for [Claude Code](https://code.claude.com/docs/en/authentication) and [Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/automate-copilot-cli/automate-with-actions).
 
 ## Posting
 
@@ -280,7 +395,7 @@ Testing happens at three levels, from cheapest to most expensive. Run the first 
 ### 1. Mock run and preparation (no tokens)
 
 ```sh
-python3 -m unittest discover -s <skill-dir>/tests -v   # decisions, and README flows against the code
+python3 -m unittest discover -s <skill-dir>/tests -v   # decisions, regressions, and README flows against the code
 bash -n <skill-dir>/scripts/*.sh
 # From the repository under review: the whole pipeline with canned findings, no agents
 python3 <skill-dir>/scripts/pr_review.py --agent mock --base main --workdir /tmp/pr-review-mock

@@ -4,6 +4,8 @@
 Use with: pr_review.py --agent mock
 """
 
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -34,7 +36,7 @@ if stage == os.environ.get('PR_REVIEW_MOCK_MALFORMED_STAGE'):
 def reply(obj: dict) -> None:
     if 'findings' in obj:
         workdir = Path(re.search(r"Work directory: `([^`]+)`", prompt).group(1))
-        kinds = json.loads((workdir / 'meta' / 'discovery.json').read_text())['checks']
+        kinds = json.loads((workdir / 'meta' / 'discovery.json').read_text(encoding='utf-8'))['checks']
         obj.update(coverage=[{'check': k, 'status': 'pass', 'reason': 'Mock only.'} for k in kinds + ['cross-artifact']],
                    sources=[], missing_context=[])
         if stage == os.environ.get('PR_REVIEW_MOCK_BAD_COVERAGE_STAGE'):
@@ -69,7 +71,7 @@ def reply(obj: dict) -> None:
 
 def first_changed_file() -> str | None:
     workdir = re.search(r"Work directory: `([^`]+)`", prompt).group(1)
-    for line in (Path(workdir) / "meta" / "files.txt").read_text().splitlines():
+    for line in (Path(workdir) / "meta" / "files.txt").read_text(encoding='utf-8').splitlines():
         if line.strip():
             return line.split("\t")[-1]
     return None
@@ -77,7 +79,7 @@ def first_changed_file() -> str | None:
 
 def input_items() -> list:
     m = re.search(r"in `([^`]+\.json)`", prompt)
-    return json.loads(Path(m.group(1)).read_text())["findings"] if m else []
+    return json.loads(Path(m.group(1)).read_text(encoding='utf-8'))["findings"] if m else []
 
 
 def finding(fid, lens, ftype, impact, claim, **extra):

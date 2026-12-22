@@ -15,7 +15,7 @@ def resolve_model(cli, model, catalog=None):
         cache = Path.home() / '.codex/models_cache.json'
         if cache.is_file():
             try:
-                entries = json.loads(cache.read_text()).get('models', [])
+                entries = json.loads(cache.read_text(encoding='utf-8')).get('models', [])
             except (ValueError, AttributeError):
                 entries = []
             catalog = [m['slug'] for m in entries if isinstance(m, dict) and isinstance(m.get('slug'), str)]

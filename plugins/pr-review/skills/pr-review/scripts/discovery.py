@@ -255,10 +255,10 @@ def prepare_context(base: Path, head: Path, changed: list[str], claims: str, met
     info['artifacts'] = manifest
     info['head_documents'] = [f for f in head_files if document(f) and not historical(f) and f in changed]
     info['checks'] = sorted({k for a in manifest if not a['historical'] for k in a['kinds']})
-    (meta / 'discovery.json').write_text(json.dumps(info, indent=2) + '\n')
-    (meta / 'artifacts.json').write_text(json.dumps(manifest, indent=2) + '\n')
-    (meta / 'files-index.txt').write_text('\n'.join(base_files) + '\n')
-    (meta / 'docs-index.txt').write_text('\n'.join(info['documents']) + '\n')
+    (meta / 'discovery.json').write_text(json.dumps(info, indent=2) + '\n', encoding='utf-8')
+    (meta / 'artifacts.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    (meta / 'files-index.txt').write_text('\n'.join(base_files) + '\n', encoding='utf-8')
+    (meta / 'docs-index.txt').write_text('\n'.join(info['documents']) + '\n', encoding='utf-8')
     (meta / 'context-start.md').write_text(
         '# Context discovery\n\nRead the entry points, then select relevant documents progressively. '
         'This is a reading order, not an obligation to load every document, except that every '
@@ -268,5 +268,5 @@ def prepare_context(base: Path, head: Path, changed: list[str], claims: str, met
         '\n\n## Limitations\n\n' + '\n'.join('- ' + s for s in info['limitations']) +
         '\n\nMissing and external links are listed in discovery.json. '
         'Determine which govern this change. Referenced repositories found locally or cloned are in sources/ '
-        '(see meta/sources.json); record governing sources that remain unavailable in missing_context.\n')
+        '(see meta/sources.json); record governing sources that remain unavailable in missing_context.\n', encoding='utf-8')
     return info

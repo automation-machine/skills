@@ -15,7 +15,7 @@ def evaluate(manifest, parent):
                   unadjudicated_findings=0, unadjudicated_confirmed_findings=0, incomplete_reviews=0)
     elapsed, costs = [], []
     for case in manifest['cases']:
-        report = json.loads((parent / case['report']).read_text())
+        report = json.loads((parent / case['report']).read_text(encoding='utf-8'))
         expected = set(case['expected_defects'])
         found = set()
         totals['cases'] += 1
@@ -64,4 +64,4 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('manifest', type=Path, help='Historical cases with human labels; see examples/benchmark.example.json')
     args = parser.parse_args()
-    print(json.dumps(evaluate(json.loads(args.manifest.read_text()), args.manifest.resolve().parent), indent=2))
+    print(json.dumps(evaluate(json.loads(args.manifest.read_text(encoding='utf-8')), args.manifest.resolve().parent), indent=2))

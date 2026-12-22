@@ -26,6 +26,7 @@ import time
 from pathlib import Path
 
 from discovery import prepare_context, inventory, openspec_configs, text_file
+from processes import remove_tree, run_tree, stop_on_signals
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 PROMPTS = SKILL_DIR / "prompts"
@@ -39,7 +40,7 @@ def review_bash() -> str:
     git = shutil.which("git.exe")
     if git:
         # PowerShell typically finds cmd/git.exe, while Git Bash finds mingw64/bin/git.exe.
-        for root in Path(git).resolve().parents[1:3]:
+        for root in list(Path(git).resolve().parents)[1:3]:  # Python 3.9 cannot slice parents
             bash = root / "bin" / "bash.exe"
             if bash.is_file():
                 return str(bash)
@@ -176,15 +177,14 @@ class Workspace:
             return f"PR #{self.pr['number']}: {self.pr['title']}"
         return f"Local changes on {self.label}" + (" (including uncommitted)" if self.snapshot else "")
 
-    def cleanup(self) -> None:
-        """Remove the snapshot checkouts; meta/, prompts, stage outputs and the report stay.
+    def cleanup(self) -> list[Path]:
+        """Remove the snapshot checkouts and return any that could not be deleted; meta/, prompts, stage outputs and the report stay.
 
         Nothing was registered in the source repository (no worktrees or branches), so deleting
         the copies is all there is to clean up.
         """
-        for copy in self.copies:
-            shutil.rmtree(copy, ignore_errors=True)
-        self.copies = []
+        self.copies = [copy for copy in self.copies if not remove_tree(copy)]
+        return self.copies
 
 
 def copy_revision(source: Path, dest: Path, sha: str) -> None:
@@ -201,7 +201,6 @@ def redact(text: str) -> str:
 
 def register_source(ws: Workspace, name: str, dest: Path, origin: str, ref: str, sha: str) -> dict:
     origin = redact(origin)
-    ws.copies.append(dest)
     from discovery import discover
     data = discover(dest, inventory(dest), [], "")
     entry = {"name": name, "path": origin, "ref": ref, "sha": sha,
@@ -215,6 +214,7 @@ def source_dest(ws: Workspace, name: str) -> Path:
     dest = ws.dir / "sources" / name
     if dest.exists():
         raise SystemExit(f"Duplicate context source: {name}")
+    ws.copies.append(dest)  # before anything is written, so that a failed snapshot is deleted too
     return dest
 
 
@@ -254,7 +254,7 @@ def network(cmd: list[str], timeout: int = 300, check: bool = True) -> str:
     """Git or gh with network access: never prompts (HTTPS or SSH), and gives up instead of hanging a review."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
-    result = run_text(cmd, timeout=timeout, env=env)
+    result = run_tree(cmd, timeout=timeout, env=env)
     if check and result.returncode != 0:
         raise RuntimeError(f"{' '.join(cmd[:3])} failed: {(result.stderr or result.stdout).strip()[:300]}")
     return result.stdout or ""
@@ -356,7 +356,7 @@ def snapshot_local(ws: Workspace, name: str, repo: Path, budget: Budget) -> tupl
     except (RuntimeError, subprocess.TimeoutExpired) as exc:
         ref = last_fetched(repo)
         if not ref:
-            shutil.rmtree(dest, ignore_errors=True)
+            remove_tree(dest)
             raise RuntimeError(f"no fetched remote default branch to review against ({exc})")
         sha = git(repo, "rev-parse", "--verify", ref + "^{commit}").strip()
         note = f"the last fetched {ref}; fetching failed"
@@ -568,7 +568,7 @@ def auto_context_sources(ws: Workspace, text: tuple[str, str], wanted: set[str],
             else:
                 entry, note = snapshot_local(ws, name, path.resolve(), budget)
         except (RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-            shutil.rmtree(ws.dir / "sources" / name, ignore_errors=True)
+            remove_tree(ws.dir / "sources" / name)
             # The error may name local paths; the report says what is missing, final.json keeps the detail.
             ws.context_errors.append({"repository": name, "step": "snapshot", "error": redact(exc)[:500]})
             unread([name], "snapshot failed; see context_errors in final.json")
@@ -741,6 +741,16 @@ def snapshot_uncommitted(ws: Workspace) -> None:
                        f"reviewed as snapshot {ws.head_sha[:10]}. Your working tree was not modified.")
 
 
+def changed_paths(name_status: str) -> list[str]:
+    """Paths from `git diff --name-status -z`, unquoted; a rename or copy gives both its paths."""
+    fields = iter(name_status.split("\0"))
+    paths = []
+    for status in fields:
+        if status:
+            paths += [next(fields) for _ in range(2 if status[0] in "RC" else 1)]
+    return list(dict.fromkeys(paths))
+
+
 def prepare(ws: Workspace, args: argparse.Namespace) -> None:
     """Capture immutable review copies without adding worktrees to the source repo."""
     ws.repo = Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
@@ -756,6 +766,9 @@ def prepare(ws: Workspace, args: argparse.Namespace) -> None:
     safe_label = re.sub(r"[^A-Za-z0-9._-]", "-", ws.label) + ("-wip" if ws.snapshot else "")
     root.mkdir(parents=True, exist_ok=True)
     ws.dir = Path(tempfile.mkdtemp(prefix=f"{ws.repo.name}-{safe_label}-", dir=root)).resolve()
+    # Announced before the slow part, so that the caller can follow status.txt from the start.
+    write(ws.dir / "status.txt", f"{dt.datetime.now():%H:%M:%S} preparing snapshots and context\n")
+    print(f"WORKDIR {ws.dir}", flush=True)
     meta = ws.dir / "meta"
     meta.mkdir(parents=True)
     ws.skill_version = skill_digest()
@@ -764,25 +777,27 @@ def prepare(ws: Workspace, args: argparse.Namespace) -> None:
     runner_script.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(AGENT_SH, runner_script)
     shutil.copy(SKILL_DIR / 'scripts' / 'git-ro.sh', ws.dir / 'runner' / 'git-ro.sh')
-    write(ws.dir / 'runner' / 'mock_agent.py', (SKILL_DIR / 'scripts' / 'mock_agent.py').read_text())
+    write(ws.dir / 'runner' / 'mock_agent.py', (SKILL_DIR / 'scripts' / 'mock_agent.py').read_text(encoding='utf-8'))
 
     for name, ref in (("base", ws.base_sha), ("head", ws.head_sha), ("before", ws.merge_base)):
-        copy_revision(ws.repo, ws.dir / name, ref)
         ws.copies.append(ws.dir / name)
+        copy_revision(ws.repo, ws.dir / name, ref)
     if ws.snapshot:
         snapshot_uncommitted(ws)
 
     span = (ws.merge_base, ws.head_sha)
     review_repo = ws.dir / 'head'
-    files = git(review_repo, "diff", "--name-status", *span)
+    # Git quotes and escapes non-ASCII paths by default ("s\\303\\270g.md"), which names no real file.
+    readable = ("-c", "core.quotePath=false", "diff", "--no-color")
+    files = git(review_repo, *readable, "--name-status", *span)
     commits = git(review_repo, "log", "--no-color", "--format=%h %s%n%n%b%n---", f"{ws.merge_base}..{ws.head_sha}")
     write(meta / "description.md", description)
     write(meta / "commits.txt", commits)
     write(meta / "files.txt", files)
-    patch = git(review_repo, "diff", "--no-color", *span)
+    patch = git(review_repo, *readable, *span)
     write(meta / "diff.patch", patch)
-    write(meta / "diffstat.txt", git(review_repo, "diff", "--stat", *span))
-    changed = list(dict.fromkeys(p for line in files.splitlines() for p in line.split('\t')[1:]))
+    write(meta / "diffstat.txt", git(review_repo, *readable, "--stat", *span))
+    changed = changed_paths(git(review_repo, "diff", "--name-status", "-z", *span))
     # Changed identifier lines help find documentation the PR makes stale.
     identifiers = '\n'.join(line[1:] for line in patch.splitlines() if line.startswith(('+', '-')) and not line.startswith(('+++', '---')))
     ws.context = prepare_context(ws.dir / 'base', review_repo, changed, description + '\n' + commits + '\n' + identifiers, meta)
@@ -818,7 +833,7 @@ def prepare(ws: Workspace, args: argparse.Namespace) -> None:
 
     shutil.copy(PROTOCOL, ws.dir / "protocol.md")
     for name in ('artifact-checks.md', 'maintainability.md'):
-        write(ws.dir / 'reference' / name, (SKILL_DIR / 'reference' / name).read_text())
+        write(ws.dir / 'reference' / name, (SKILL_DIR / 'reference' / name).read_text(encoding='utf-8'))
     write(ws.dir / "context.md", "\n".join([
         "# What is being reviewed", "",
         f"- {ws.title} in repository `{ws.repo.name}`",
@@ -849,15 +864,17 @@ class Runner:
         return (self.ws.dir / 'templates' / name).read_text(encoding="utf-8")
 
     def work_header(self, read_rules: bool = True) -> str:
-        header = (f"Work directory: `{self.ws.dir}`. Relative paths are relative to it.\n"
-                  f"Run git only as `{self.ws.dir / 'runner' / 'git-ro.sh'} <git arguments>`.\n")
+        # Forward slashes: Bash drops the backslashes of a Windows path. agent.sh allows this same form.
+        root = self.ws.dir.as_posix()
+        header = (f"Work directory: `{root}`. Relative paths are relative to it.\n"
+                  f"Run git only as `{root}/runner/git-ro.sh <git arguments>`.\n")
         if read_rules:
             header += ("Before anything else, read `protocol.md` (the rules for this review) and `context.md` "
                        "(what is being reviewed) in the work directory.\n")
         return header + "\n"
 
     def prompt(self, template: str, stage: str, input_path: Path | None = None) -> Path:
-        body = self.fragment(template).replace("{{INPUT}}", str(input_path or "(none)"))
+        body = self.fragment(template).replace("{{INPUT}}", input_path.as_posix() if input_path else "(none)")
         if '{{OUTPUT_CONTRACT}}' in body:
             # Reviewers get the exact finding format and the activated check IDs in the prompt itself.
             checks = ', '.join(f'`{c}`' for c in self.ws.context.get('checks', [])) or '(none activated)'
@@ -871,7 +888,7 @@ class Runner:
         try:
             if mode == "prompt":
                 arg = Path(arg).as_posix()
-            result = run_text([review_bash(), (self.ws.dir / 'runner' / 'agent.sh').as_posix(),
+            result = run_tree([review_bash(), (self.ws.dir / 'runner' / 'agent.sh').as_posix(),
                                mode, agent, cwd.as_posix(), arg, out.as_posix()],
                               timeout=self.timeout,
                               env={**os.environ, "PR_REVIEW_STAGE": stage, "PR_REVIEW_PYTHON": sys.executable})
@@ -1187,10 +1204,26 @@ def duplicates(a: dict, b: dict) -> bool:
     return a1 <= b2 and b1 <= a2 and bool(wa and wb) and len(wa & wb) / len(wa | wb) >= 0.5
 
 
+def report_order(f: dict) -> tuple:
+    return list(DISPOSITIONS).index(f["disposition"]), -IMPACTS.index(f["impact"]), f["status"] != "confirmed"
+
+
+def absorbs(kept: dict, f: dict) -> bool:
+    """Whether dropping f as a duplicate of kept, which ranks at least as high, loses nothing the author must act on."""
+    if kept["disposition"] == f["disposition"]:
+        return True
+    if kept["disposition"] == "decision-needed":
+        return f["disposition"] == "noted"  # a decision does not replace a confirmed defect
+    if f["status"] != "confirmed" and f["impact"] in ("high", "critical"):
+        return kept["disposition"] == "blocking"  # an unverified serious concern holds approval on its own
+    return True
+
+
 def deduplicate(findings: list[dict]) -> list[dict]:
+    """Collapse duplicates into the one that weighs most in the report, never into a mere note."""
     kept: list[dict] = []
-    for f in sorted(findings, key=lambda x: IMPACTS.index(x["impact"]), reverse=True):
-        dup = next((k for k in kept if duplicates(k, f)), None)
+    for f in sorted(findings, key=report_order):
+        dup = next((k for k in kept if duplicates(k, f) and absorbs(k, f)), None)
         if dup:
             dup.setdefault("also_reported_by", []).append(f["uid"])
         else:
@@ -1331,8 +1364,7 @@ def synthesize(runner: Runner, args: argparse.Namespace, agents: dict[str, str],
     for f in findings:
         f["disposition"] = disposition(f)
     surviving = deduplicate([f for f in findings if f["disposition"]])
-    order = list(DISPOSITIONS)
-    surviving.sort(key=lambda f: (order.index(f["disposition"]), -IMPACTS.index(f["impact"]), f["status"] != "confirmed"))
+    surviving.sort(key=report_order)
     groups = {d: [f for f in surviving if f["disposition"] == d] for d in DISPOSITIONS}
     for stage, status in runner.stages.items():
         if status != 'complete':
@@ -1502,7 +1534,7 @@ def cli_versions(agents: set[str]) -> dict[str, str]:
             command = [agent, "--version"]
             if os.name == "nt":
                 command = [review_bash(), "-c", 'exec "$@"', "pr-review", *command]
-            out = run_text(command, timeout=30)
+            out = run_tree(command, timeout=30)
             versions[agent] = ((out.stdout or out.stderr).strip().splitlines() or ["unknown"])[0][:80]
         except (OSError, subprocess.SubprocessError):
             versions[agent] = "unknown"
@@ -1580,6 +1612,9 @@ def review(ws: Workspace, args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")  # redirected output is not UTF-8 on Windows
+    stop_on_signals()
     args = parse_args()
     args.stage_settings = {}
     for role in ("review", "judge"):
@@ -1594,7 +1629,7 @@ def main() -> int:
     try:
         if args.post_report:
             report = args.post_report.resolve()
-            data = json.loads(report.with_name('final.json').read_text())
+            data = json.loads(report.with_name('final.json').read_text(encoding='utf-8'))
             if not args.approved_head or data['head'] != args.approved_head or not data.get('pr'):
                 raise SystemExit('Posting needs a PR report and --approved-head matching the approved report.')
             if hashlib.sha256(report.read_bytes()).hexdigest() != data['report_sha256']:
@@ -1613,7 +1648,6 @@ def main() -> int:
             post(ws, report)
             return 0
         prepare(ws, args)
-        print(f"WORKDIR {ws.dir}", flush=True)
         if args.prepare_only:
             status = 'PREPARED'
             return 0
@@ -1624,10 +1658,12 @@ def main() -> int:
         status = f"FAILED: {exc}".splitlines()[0]
         raise
     finally:
-        if status != 'PREPARED' and not args.keep_snapshots:
-            ws.cleanup()
+        left = ws.cleanup() if status != 'PREPARED' and not args.keep_snapshots else []
         if ws.dir and ws.dir.exists():
             with (ws.dir / "status.txt").open("a", encoding="utf-8") as fh:
+                for copy in left:
+                    log(f"warning: could not delete snapshot {copy}; delete it yourself")
+                    fh.write(f"warning: could not delete snapshot {copy}; delete it yourself\n")
                 fh.write(status + "\n")
 
 

@@ -1,0 +1,187 @@
+"""Failures that once reached users. The end-to-end tests run the mock pipeline on a temporary repository."""
+
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+SKILL = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SKILL / "scripts"))
+import pr_review  # noqa: E402
+import processes  # noqa: E402
+
+
+def finding(uid, impact, status="confirmed", **changes):
+    f = {"uid": uid, "stage": "code", "type": "bug", "impact": impact, "status": status, "origin": "introduced",
+         "needs_decision": False, "file": "a.py", "line_start": 1, "line_end": 3,
+         "claim": "Slicing drops the first element."}
+    f.update(changes)
+    f["disposition"] = pr_review.disposition(f)
+    return f
+
+
+class TempDir(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(processes.remove_tree, self.tmp)
+
+
+class Deduplicate(unittest.TestCase):
+    def kept(self, *findings):
+        # The result must not depend on which reviewer answered first.
+        results = [{f["uid"] for f in pr_review.deduplicate(list(order))} for order in (findings, findings[::-1])]
+        self.assertEqual(results[0], results[1])
+        return results[0]
+
+    def test_confirmed_finding_is_not_lost_in_an_unverified_one(self):
+        self.assertIn("confirmed", self.kept(finding("confirmed", "medium"), finding("unverified", "high", "uncertain")))
+
+    def test_unverified_serious_concern_still_holds_approval(self):
+        self.assertEqual(self.kept(finding("nit", "low"), finding("serious", "critical", "uncertain")), {"nit", "serious"})
+
+    def test_blocker_covers_an_unverified_duplicate(self):
+        self.assertEqual(self.kept(finding("blocker", "high"), finding("unverified", "critical", "uncertain")), {"blocker"})
+
+    def test_decision_does_not_hide_a_blocker(self):
+        self.assertEqual(self.kept(finding("blocker", "high"), finding("decision", "high", needs_decision=True)),
+                         {"blocker", "decision"})
+
+    def test_plain_duplicates_collapse(self):
+        self.assertEqual(self.kept(finding("a", "medium"), finding("b", "low")), {"a"})
+
+
+class Timeout(TempDir):
+    def test_timeout_stops_the_agent_below_bash(self):
+        late, started = self.tmp / "late", self.tmp / "started"
+        (self.tmp / "runner").mkdir()
+        # A child process of Bash, as an agent CLI is.
+        code = (f"import time, pathlib; pathlib.Path({str(started)!r}).touch(); time.sleep(6); "
+                f"pathlib.Path({str(late)!r}).touch()")
+        (self.tmp / "child.py").write_text(code, encoding="utf-8")
+        pr_review.write(self.tmp / "runner" / "agent.sh", '"$PR_REVIEW_PYTHON" "$4"\necho done\n')
+        ws = pr_review.Workspace()
+        ws.dir = self.tmp
+        begin = time.monotonic()
+        result = pr_review.Runner(ws, 3).agent_sh("code", "prompt", "claude", self.tmp, str(self.tmp / "child.py"),
+                                                  self.tmp / "out")
+        elapsed = time.monotonic() - begin
+        self.assertIsNone(result)
+        self.assertTrue(started.exists(), "the child never started, so this test proves nothing")
+        self.assertLess(elapsed, 5.5)
+        time.sleep(max(0.0, 10 - elapsed))
+        self.assertFalse(late.exists(), "the child outlived the timeout")
+
+    def test_output_and_exit_code_are_returned(self):
+        result = processes.run_tree([sys.executable, "-c", "import sys; sys.stdout.buffer.write(chr(248).encode()); "
+                                     "sys.stderr.write('e'); sys.exit(3)"], timeout=30)
+        self.assertEqual((result.stdout, result.stderr, result.returncode), ("ø", "e", 3))
+
+
+class RemoveTree(TempDir):
+    def test_read_only_files_are_deleted(self):
+        target = self.tmp / "copy" / "objects"
+        target.mkdir(parents=True)
+        (target / "pack").write_text("x", encoding="utf-8")
+        os.chmod(target / "pack", stat.S_IREAD)
+        self.assertTrue(processes.remove_tree(self.tmp / "copy"))
+        self.assertFalse((self.tmp / "copy").exists())
+
+    def test_missing_directory_counts_as_deleted(self):
+        self.assertTrue(processes.remove_tree(self.tmp / "none"))
+
+
+class ChangedPaths(unittest.TestCase):
+    def test_renames_give_both_paths(self):
+        self.assertEqual(pr_review.changed_paths("M\0søg.md\0R100\0old name\0new\tname\0D\0gone\0"),
+                         ["søg.md", "old name", "new\tname", "gone"])
+
+    def test_no_changes(self):
+        self.assertEqual(pr_review.changed_paths(""), [])
+
+
+class Pipeline(TempDir):
+    def setUp(self):
+        super().setUp()
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q")
+        self.git("checkout", "-q", "-b", "main")
+        self.commit({"app.py": "def f(x):\n    return x\n", "日本.md": "# Guide\n"})
+        self.git("checkout", "-q", "-b", "feature")
+        self.commit({"app.py": "def f(x):\n    return x[1:]\n", "søg.md": "# Søgning\n"})
+
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                        *args], cwd=self.repo, check=True, capture_output=True)
+
+    def commit(self, files):
+        for name, text in files.items():
+            (self.repo / name).write_text(text, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "change")
+
+    def review(self, *args):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PR_REVIEW_")}
+        env.pop("PYTHONUTF8", None)  # the user's console encoding, not the test runner's
+        result = subprocess.run([sys.executable, str(SKILL / "scripts" / "pr_review.py"), "--agent", "mock",
+                                 "--base", "main", "--workdir", str(self.tmp / "work"), *args],
+                                cwd=self.repo, env=env, capture_output=True, encoding="utf-8", timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.startswith("WORKDIR "), result.stdout)
+        return Path(result.stdout.splitlines()[0][len("WORKDIR "):])
+
+    def test_full_run_with_uncommitted_changes_deletes_its_snapshots(self):
+        (self.repo / "extra.txt").write_text("uncommitted\n", encoding="utf-8")
+        work = self.review()
+        self.assertEqual([n for n in ("base", "before", "head") if (work / n).exists()], [])
+        self.assertTrue(json.loads((work / "final.json").read_text(encoding="utf-8"))["complete"])
+        status = (work / "status.txt").read_text(encoding="utf-8").splitlines()
+        self.assertIn("preparing", status[0])
+        self.assertEqual(status[-1], "FINISHED")
+
+    def test_prepared_workspace(self):
+        work = self.review("--prepare-only")
+        with self.subTest("non-ASCII changed path"):
+            artifacts = {a["path"]: a for a in json.loads((work / "meta" / "artifacts.json").read_text(encoding="utf-8"))}
+            self.assertEqual(artifacts["søg.md"]["kinds"], ["documentation"])
+            self.assertTrue(artifacts["søg.md"]["exists_in_head"])
+            self.assertIn("A\tsøg.md", (work / "meta" / "files.txt").read_text(encoding="utf-8"))
+            self.assertIn("+++ b/søg.md", (work / "meta" / "diff.patch").read_text(encoding="utf-8"))
+        with self.subTest("path outside the Windows code page"):
+            self.assertIn("日本.md", (work / "meta" / "files-index.txt").read_text(encoding="utf-8"))
+
+        ws = pr_review.Workspace()
+        ws.dir = work
+        header = pr_review.Runner(ws, 60).work_header()
+        script = f"{work.as_posix()}/runner/git-ro.sh"
+        self.assertIn(f"`{script} <git arguments>`", header)
+        for snapshot in ("base", (work / "base").as_posix(), str(work / "base")):
+            with self.subTest("git-ro.sh", snapshot=snapshot):
+                out = subprocess.run([pr_review.review_bash(), script, "-C", snapshot, "log", "--format=%s"],
+                                     capture_output=True, encoding="utf-8")
+                self.assertEqual((out.stdout.strip(), out.returncode), ("change", 0), out.stderr)
+        with self.subTest("git-ro.sh stays inside the snapshots"):
+            out = subprocess.run([pr_review.review_bash(), script, "-C", self.repo.as_posix(), "log"], capture_output=True)
+            self.assertEqual(out.returncode, 2)
+
+        # Permission rules match text: the command named in the prompt must be one that agent.sh allows.
+        fake = self.tmp / "bin"
+        fake.mkdir()
+        pr_review.write(fake / "claude", '#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n')
+        os.chmod(fake / "claude", 0o755)
+        out = self.tmp / "args.txt"
+        env = {**os.environ, "PATH": str(fake) + os.pathsep + os.environ["PATH"]}
+        env.pop("PR_REVIEW_CLAUDE_ARGS", None)
+        subprocess.run([pr_review.review_bash(), (work / "runner" / "agent.sh").as_posix(), "prompt", "claude",
+                        work.as_posix(), "p.md", out.as_posix()], env=env, check=True, capture_output=True)
+        with self.subTest("agent.sh allows the git command in the prompt"):
+            self.assertIn(f"Bash({script}:*)", out.read_text(encoding="utf-8").splitlines())
+
+
+if __name__ == "__main__":
+    unittest.main()

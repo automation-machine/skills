@@ -22,6 +22,10 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Deliberately excluded: git itself, rg (--pre runs a program), find (-delete, -exec) and anything
 # that writes. Both CLIs deny output redirection such as "cat a > b" under these rules.
 READ_ONLY_COMMANDS=("$here/git-ro.sh" "ls" "cat" "grep" "head" "tail" "wc")
+# The prompts name git-ro.sh as C:/..., while $here is /c/...; permission rules match the text of a command.
+if [[ "${OS:-}" == Windows_NT ]]; then
+  READ_ONLY_COMMANDS+=("$(cygpath -m "$here")/git-ro.sh")
+fi
 
 perm=()
 case "$agent" in

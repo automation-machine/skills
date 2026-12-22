@@ -20,7 +20,8 @@ ws="$(dirname "$here")"
 dir="$PWD"
 if [[ $# -ge 2 && "$1" == "-C" ]]; then
   dir="$2"; shift 2
-  [[ "$dir" == /* ]] || dir="$ws/$dir"
+  # Absolute is /path, or C:/path and C:\path in Git Bash.
+  [[ "$dir" == /* || "$dir" == [A-Za-z]:[/\\]* ]] || dir="$ws/$dir"
 fi
 [[ "${1:-}" == "-C" ]] && { echo "git-ro: use -C once" >&2; exit 2; }
 root="$(cd "$dir" 2> /dev/null && pwd -P)" || { echo "git-ro: no such directory: $dir" >&2; exit 2; }
