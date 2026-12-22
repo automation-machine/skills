@@ -50,9 +50,19 @@ class _Tree:
         kernel.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
         kernel.CloseHandle.argtypes = [wintypes.HANDLE]
         self.kernel = kernel
+        kernel.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+
+        class Limits(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+            _fields_ = [("times", ctypes.c_int64 * 2), ("flags", wintypes.DWORD), ("working_set", ctypes.c_size_t * 2),
+                        ("processes", wintypes.DWORD), ("affinity", ctypes.c_size_t), ("classes", wintypes.DWORD * 2),
+                        ("io", ctypes.c_uint64 * 6), ("memory", ctypes.c_size_t * 4)]
+
+        # Windows closes the job when this process ends in any way, and then stops the agents too.
+        limits = Limits(flags=0x2000)  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         self.job = kernel.CreateJobObjectW(None, None)
         handle = int(self.process._handle)
-        if not self.job or not kernel.AssignProcessToJobObject(self.job, handle):
+        if (not self.job or not kernel.SetInformationJobObject(self.job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+                or not kernel.AssignProcessToJobObject(self.job, handle)):
             raise ctypes.WinError(ctypes.get_last_error())
         resume = ctypes.WinDLL("ntdll").NtResumeProcess
         resume.argtypes = [wintypes.HANDLE]
@@ -82,6 +92,8 @@ def run_tree(cmd: list[str], timeout: float, env: dict[str, str] | None = None) 
             raise OSError("the review is being stopped")
         tree = _Tree(cmd, env)
         _running.add(tree)
+    if _stopping:  # stop_all ran while the process was being created, and missed it
+        tree.kill()
     try:
         try:
             out, err = tree.process.communicate(timeout=timeout)
@@ -105,12 +117,15 @@ def stop_all() -> None:
 
 
 def stop_on_signals() -> None:
-    """Ctrl-C and SIGTERM stop the agents too; in their own sessions they do not get the signal themselves."""
+    """Ctrl-C, SIGTERM and a closed terminal stop the agents too; in their own sessions they get no signal."""
     def handler(signum, frame):
         stop_all()
         raise KeyboardInterrupt
-    signal.signal(signal.SIGINT, handler)
-    signal.signal(signal.SIGTERM, handler)
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):  # Windows has no SIGHUP
+        number = getattr(signal, name, None)
+        # An ignored signal stays ignored: nohup relies on that to keep a review running.
+        if number is not None and signal.getsignal(number) != signal.SIG_IGN:
+            signal.signal(number, handler)
 
 
 def remove_tree(path: Path) -> bool:

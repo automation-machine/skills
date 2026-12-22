@@ -2,6 +2,7 @@
 
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -9,6 +10,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SKILL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL / "scripts"))
@@ -51,6 +53,21 @@ class Deduplicate(unittest.TestCase):
         self.assertEqual(self.kept(finding("blocker", "high"), finding("decision", "high", needs_decision=True)),
                          {"blocker", "decision"})
 
+    def test_confirmed_note_is_not_lost_in_an_unverified_note(self):
+        self.assertEqual(self.kept(finding("confirmed", "medium", origin="pre-existing"),
+                                   finding("unverified", "high", "uncertain")), {"confirmed", "unverified"})
+
+    def test_confirmed_note_does_not_hide_a_serious_concern(self):
+        self.assertEqual(self.kept(finding("old", "high", origin="pre-existing"), finding("serious", "high", "uncertain")),
+                         {"old", "serious"})
+
+    def test_decision_does_not_hide_a_serious_concern(self):
+        self.assertEqual(self.kept(finding("decision", "medium", needs_decision=True),
+                                   finding("serious", "critical", "uncertain")), {"decision", "serious"})
+
+    def test_unverified_duplicates_collapse(self):
+        self.assertEqual(self.kept(finding("a", "critical", "uncertain"), finding("b", "high", "uncertain")), {"a"})
+
     def test_plain_duplicates_collapse(self):
         self.assertEqual(self.kept(finding("a", "medium"), finding("b", "low")), {"a"})
 
@@ -80,6 +97,62 @@ class Timeout(TempDir):
         result = processes.run_tree([sys.executable, "-c", "import sys; sys.stdout.buffer.write(chr(248).encode()); "
                                      "sys.stderr.write('e'); sys.exit(3)"], timeout=30)
         self.assertEqual((result.stdout, result.stderr, result.returncode), ("ø", "e", 3))
+
+
+class Interruption(TempDir):
+    """Stopping the pipeline process must stop the agents below it."""
+
+    def start(self, name, setup=""):
+        started, late = self.tmp / f"{name}-started", self.tmp / f"{name}-late"
+        agent = (f"import time, pathlib; pathlib.Path({str(started)!r}).touch(); time.sleep(5); "
+                 f"pathlib.Path({str(late)!r}).touch()")
+        main = (f"import sys, signal; sys.path.insert(0, {str(SKILL / 'scripts')!r}); import processes\n{setup}\n"
+                f"processes.stop_on_signals()\nprocesses.run_tree([sys.executable, '-c', {agent!r}], timeout=60)\n")
+        process = subprocess.Popen([sys.executable, "-c", main], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        deadline = time.monotonic() + 30
+        while not started.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(started.exists(), f"{name}: the agent never started")
+        return process, late
+
+    @unittest.skipIf(os.name == "nt", "POSIX signals")
+    def test_signals_stop_the_agents_and_nohup_is_respected(self):
+        stopped = {name: self.start(name) for name in ("SIGINT", "SIGTERM", "SIGHUP")}
+        for name, (process, _) in stopped.items():
+            process.send_signal(getattr(signal, name))
+        process, nohup_late = self.start("nohup", "signal.signal(signal.SIGHUP, signal.SIG_IGN)")
+        process.send_signal(signal.SIGHUP)
+        self.assertEqual(process.wait(timeout=30), 0)
+        self.assertTrue(nohup_late.exists(), "a review started with nohup was stopped")
+        for name, (process, late) in stopped.items():
+            with self.subTest(name):
+                self.assertNotEqual(process.wait(timeout=30), 0)
+                self.assertFalse(late.exists(), "the agent outlived the pipeline")
+
+    @unittest.skipUnless(os.name == "nt", "Windows job objects")
+    def test_forced_termination_stops_the_agents(self):
+        process, late = self.start("killed")
+        process.kill()
+        process.wait()
+        time.sleep(6)
+        self.assertFalse(late.exists(), "the agent outlived the pipeline")
+
+    def test_process_created_during_a_stop_is_killed(self):
+        real = processes._Tree
+
+        def interrupted(*args):
+            tree = real(*args)
+            processes.stop_all()  # arrives before the new tree is registered
+            return tree
+
+        self.addCleanup(setattr, processes, "_stopping", False)
+        with patch.object(processes, "_Tree", interrupted):
+            begin = time.monotonic()
+            result = processes.run_tree([sys.executable, "-c", "import time; time.sleep(20)"], timeout=60)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertLess(time.monotonic() - begin, 10)
 
 
 class RemoveTree(TempDir):

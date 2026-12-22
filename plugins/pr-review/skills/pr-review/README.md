@@ -273,7 +273,7 @@ The pipeline can review a PR in CI. This workflow starts when someone adds the l
 
 1. Run `claude setup-token` on your own machine and save the token as the repository secret `CLAUDE_CODE_OAUTH_TOKEN`. Reviews then use your Claude subscription and count toward its usage limits. For an API key or another agent, see [Sign-in for each agent](#sign-in-for-each-agent).
 2. Create the label `pr-review`.
-3. Save the workflow as `.github/workflows/pr-review.yml` on the default branch. Replace `<commit SHA>` with a full commit SHA of this repository that has skill version 1.7.2 or later.
+3. Save the workflow as `.github/workflows/pr-review.yml` on the default branch. Replace `<commit SHA>` with a full commit SHA of this repository that has skill version 1.7.3 or later.
 
 ```yaml
 name: PR review

@@ -1210,12 +1210,14 @@ def report_order(f: dict) -> tuple:
 
 def absorbs(kept: dict, f: dict) -> bool:
     """Whether dropping f as a duplicate of kept, which ranks at least as high, loses nothing the author must act on."""
-    if kept["disposition"] == f["disposition"]:
-        return True
-    if kept["disposition"] == "decision-needed":
-        return f["disposition"] == "noted"  # a decision does not replace a confirmed defect
     if f["status"] != "confirmed" and f["impact"] in ("high", "critical"):
-        return kept["disposition"] == "blocking"  # an unverified serious concern holds approval on its own
+        # An unverified serious concern holds approval on its own: only a blocker or an equal concern covers it.
+        return kept["disposition"] == "blocking" or (
+            kept["status"] != "confirmed" and IMPACTS.index(kept["impact"]) >= IMPACTS.index(f["impact"]))
+    if f["status"] == "confirmed" and kept["status"] != "confirmed":
+        return False
+    if kept["disposition"] == "decision-needed":
+        return f["disposition"] in ("decision-needed", "noted")  # a decision does not replace a confirmed defect
     return True
 
 
