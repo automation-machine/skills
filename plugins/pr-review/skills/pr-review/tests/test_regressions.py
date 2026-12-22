@@ -122,7 +122,9 @@ class Interruption(TempDir):
 
     @unittest.skipIf(os.name == "nt", "POSIX signals")
     def test_signals_stop_the_agents_and_nohup_is_respected(self):
-        stopped = {name: self.start(name) for name in ("SIGINT", "SIGTERM", "SIGHUP")}
+        # A shell that starts the tests with & has them ignore SIGINT, and nohup SIGHUP; the pipeline respects both.
+        stopped = {name: self.start(name, f"signal.signal(signal.{name}, {handler})") for name, handler in
+                   (("SIGINT", "signal.default_int_handler"), ("SIGTERM", "signal.SIG_DFL"), ("SIGHUP", "signal.SIG_DFL"))}
         for name, (process, _) in stopped.items():
             process.send_signal(getattr(signal, name))
         process, nohup_late = self.start("nohup", "signal.signal(signal.SIGHUP, signal.SIG_IGN)")
