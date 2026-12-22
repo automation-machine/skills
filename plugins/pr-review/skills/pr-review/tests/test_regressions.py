@@ -155,6 +155,23 @@ class Interruption(TempDir):
         self.assertLess(time.monotonic() - begin, 10)
 
 
+class FailureReason(TempDir):
+    def test_cause_printed_as_the_answer_is_reported(self):
+        pr_review.write(self.tmp / "runner" / "agent.sh", 'echo "Failed to authenticate. API Error: 401" > "$5"; exit 1\n')
+        ws = pr_review.Workspace()
+        ws.dir = self.tmp
+        runner = pr_review.Runner(ws, 30)
+        self.assertEqual(runner.agent_sh("code", "prompt", "claude", self.tmp, "p.md", self.tmp / "out.txt"), 1)
+        self.assertIn("API Error: 401", runner.events[-1])
+
+    def test_stderr_codex_log_and_silence(self):
+        out = self.tmp / "out.txt"
+        self.assertEqual(pr_review.failure_reason("", out), "without a message")
+        pr_review.write(self.tmp / "out.txt.log", "starting\nnot signed in\n")
+        self.assertEqual(pr_review.failure_reason("", out), "not signed in")
+        self.assertEqual(pr_review.failure_reason("https://u:secret@host/x failed", out), "https://host/x failed")
+
+
 class RemoveTree(TempDir):
     def test_read_only_files_are_deleted(self):
         target = self.tmp / "copy" / "objects"
@@ -198,13 +215,14 @@ class Pipeline(TempDir):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "change")
 
-    def review(self, *args):
+    def review(self, *args, expected=0, **variables):
         env = {k: v for k, v in os.environ.items() if not k.startswith("PR_REVIEW_")}
+        env.update(variables)
         env.pop("PYTHONUTF8", None)  # the user's console encoding, not the test runner's
         result = subprocess.run([sys.executable, str(SKILL / "scripts" / "pr_review.py"), "--agent", "mock",
                                  "--base", "main", "--workdir", str(self.tmp / "work"), *args],
                                 cwd=self.repo, env=env, capture_output=True, encoding="utf-8", timeout=120)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, expected, result.stderr)
         self.assertTrue(result.stdout.startswith("WORKDIR "), result.stdout)
         return Path(result.stdout.splitlines()[0][len("WORKDIR "):])
 
@@ -216,6 +234,13 @@ class Pipeline(TempDir):
         status = (work / "status.txt").read_text(encoding="utf-8").splitlines()
         self.assertIn("preparing", status[0])
         self.assertEqual(status[-1], "FINISHED")
+
+    def test_run_without_any_result_fails(self):
+        work = self.review("--only", "code", expected=1, PR_REVIEW_MOCK_FAIL_STAGE="code")
+        self.assertTrue((work / "status.txt").read_text(encoding="utf-8").splitlines()[-1].startswith("FAILED"))
+
+    def test_partial_review_is_incomplete_not_failed(self):
+        self.review(expected=2, PR_REVIEW_MOCK_FAIL_STAGE="code")
 
     def test_prepared_workspace(self):
         work = self.review("--prepare-only")

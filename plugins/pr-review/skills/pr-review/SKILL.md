@@ -1,7 +1,7 @@
 ---
 name: pr-review
 metadata:
-  version: "1.7.3"
+  version: "1.7.4"
   category: Coding
 description: Intent-aware review of a pull request or of local changes, with independent reviewers and a blinded judge, each in a fresh agent process. Checks intent, architecture, evidence and documentation alongside correctness, security and maintainability. Use when the user explicitly asks for /pr-review or $pr-review. With a PR number or URL it reviews that PR; without one it reviews the local working tree, including uncommitted changes, against the default branch.
 ---

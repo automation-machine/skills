@@ -899,7 +899,7 @@ class Runner:
             self.status(f"{stage}: FAILED ({error})")
             return None
         if result.returncode not in (0, 3):
-            self.status(f"{stage}: FAILED (exit {result.returncode}) {(result.stderr or '').strip()[:300]}")
+            self.status(f"{stage}: FAILED (exit {result.returncode}) {failure_reason(result.stderr, out)}")
         return result.returncode
 
     def call(self, agent: str, stage: str, prompt_path: Path, key: str) -> dict | None:
@@ -1058,6 +1058,18 @@ def decision_errors(decision) -> list[str]:
 def valid_option(option) -> bool:
     return isinstance(option, dict) and all(isinstance(option.get(k), str) and option[k].strip()
                                             for k in ('option', 'pros', 'cons'))
+
+
+def failure_reason(stderr: str, out: Path) -> str:
+    """Why a CLI failed. Some print the cause, such as a rejected sign-in, as their answer and nothing on stderr."""
+    if (stderr or "").strip():
+        return redact(stderr.strip()[:300])
+    for path in (out, out.with_name(out.name + ".log")):  # Codex writes its messages to the .log file
+        if path.is_file():
+            text = path.read_text(encoding="utf-8", errors="replace").strip()
+            if text:
+                return redact(first_error_line(text) or text.splitlines()[-1][:200])
+    return "without a message"
 
 
 def first_error_line(text: str) -> str:
@@ -1610,6 +1622,8 @@ def review(ws: Workspace, args: argparse.Namespace) -> int:
     report = synthesize(runner, args, agents, results, findings)
     runner.status("report written")
     print(f"REPORT {report}", flush=True)
+    if not any(data is not None for data in results.values()):
+        return 1  # nothing was reviewed: a failed run, not a partial review
     return 2 if ws.incomplete else 0
 
 
@@ -1654,7 +1668,8 @@ def main() -> int:
             status = 'PREPARED'
             return 0
         code = review(ws, args)
-        status = "FINISHED" if code == 0 else "INCOMPLETE: see report.md"
+        status = {0: "FINISHED", 1: "FAILED: no reviewer gave a result; the lines above say why"}.get(
+            code, "INCOMPLETE: see report.md")
         return code
     except Exception as exc:
         status = f"FAILED: {exc}".splitlines()[0]

@@ -212,7 +212,7 @@ Each run prints `WORKDIR <path>` and `REPORT <path>`. The workspace retains:
 
 The source checkout, index, local branches and worktree registrations remain intact. Independent review clones share the source object database read-only, so retain the source repository and its objects for later history inspection. After the run, the `base/`, `before/`, `head/` and `sources/` checkouts are deleted; `meta/`, the prompts, stage outputs, `report.md` and `final.json` stay. A checkout that cannot be deleted is named in `status.txt`. Pass `--keep-snapshots` to keep the checkouts, for example to inspect evidence. `--prepare-only` always keeps them. Delete old work directories under `$PR_REVIEW_WORKDIR` (default: the system temp directory's `pr-review/`) when you no longer need their reports.
 
-Exit codes: `0` means a complete advisory report (which may contain blocking findings), preparation completed, or approved posting succeeded; `2` means a partial report with incomplete review; `1` means an execution failure. Missing/failed reviewers, malformed responses, omitted required checks from either selected reviewer, cited governing sources that do not exist, an unavailable OpenSpec store for a store-only project, failed judges (the report states how many findings were not judged) and changed PR heads make the review incomplete and cannot yield an approval. Each selected reviewer supplies its own artifact and cross-artifact coverage; another reviewer or a normalized external review cannot fill its omissions. No findings is not proof of no defects.
+Exit codes: `0` means a complete advisory report (which may contain blocking findings), preparation completed, or approved posting succeeded; `2` means a partial report with incomplete review; `1` means an execution failure, including a run in which no reviewer gave a result. Missing/failed reviewers, malformed responses, omitted required checks from either selected reviewer, cited governing sources that do not exist, an unavailable OpenSpec store for a store-only project, failed judges (the report states how many findings were not judged) and changed PR heads make the review incomplete and cannot yield an approval. Each selected reviewer supplies its own artifact and cross-artifact coverage; another reviewer or a normalized external review cannot fill its omissions. No findings is not proof of no defects.
 
 ## Review engines and controls
 
@@ -273,7 +273,7 @@ The pipeline can review a PR in CI. This workflow starts when someone adds the l
 
 1. Run `claude setup-token` on your own machine and save the token as the repository secret `CLAUDE_CODE_OAUTH_TOKEN`. Reviews then use your Claude subscription and count toward its usage limits. For an API key or another agent, see [Sign-in for each agent](#sign-in-for-each-agent).
 2. Create the label `pr-review`.
-3. Save the workflow as `.github/workflows/pr-review.yml` on the default branch. Replace `<commit SHA>` with a full commit SHA of this repository that has skill version 1.7.3 or later.
+3. Save the workflow as `.github/workflows/pr-review.yml` on the default branch. Replace `<commit SHA>` with a full commit SHA of this repository that has skill version 1.7.4 or later.
 
 ```yaml
 name: PR review
@@ -356,7 +356,7 @@ jobs:
 
 **Review only PRs from people you trust.** Text in a PR can try to steer the reviewer, whose read access is not limited to the work directory. In the worst case the report could contain the token or key, and artifacts are not masked. The example therefore refuses forks. Do not switch it to `pull_request_target`. If a token or key may have leaked, revoke it at once; give an API key a low spending limit. In a public repository, the summary and the artifact are public too.
 
-**Keep it advisory.** A green job means that a report was produced, not that the PR is good: the job passes when the report has blockers or is incomplete. Do not make it a required check.
+**Keep it advisory.** A green job means that at least one reviewer gave a result, not that the PR is good: the job passes when the report has blockers or is incomplete. Do not make it a required check.
 
 **Posting still needs a person.** Read the report first. To post it, download the artifact, keep `report.md` and `final.json` in the same directory, and follow [Posting](#posting).
 
