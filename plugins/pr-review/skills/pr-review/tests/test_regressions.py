@@ -553,19 +553,60 @@ class Pipeline(TempDir):
         with self.subTest("git-ro.sh stays inside the snapshots"):
             out = subprocess.run([pr_review.review_bash(), script, "-C", self.repo.as_posix(), "log"], capture_output=True)
             self.assertEqual(out.returncode, 2)
+        secret = self.tmp / "secret.txt"
+        secret.write_text("outside-secret\n", encoding="utf-8")
+        up = "../" * 12
+        for args in (["diff", "--no-index", "app.py", secret.as_posix()], ["diff", "app.py", secret.as_posix()],
+                     ["diff", "app.py", str(secret)], ["diff", "app.py", f"{up}x"], ["diff", "app.py", f"a/{up}x"],
+                     ["blame", "--contents", secret.as_posix(), "app.py"], ["blame", f"--contents={secret}", "app.py"],
+                     ["blame", "-S", secret.as_posix(), "app.py"], ["log", f"-O{secret}"],
+                     ["ls-files", "-X", secret.as_posix()], ["log", f"--pathspec-from-file={secret}"]):
+            with self.subTest("git-ro.sh reads nothing outside the snapshot", args=args):
+                out = subprocess.run([pr_review.review_bash(), script, "-C", "head", *args], capture_output=True, encoding="utf-8")
+                self.assertEqual(out.returncode, 2, out.stdout)
+                self.assertNotIn("outside-secret", out.stdout)
+        for args in (["diff", "HEAD~1..HEAD", "--", "app.py"], ["diff", "HEAD~1...HEAD"], ["blame", "app.py"]):
+            with self.subTest("git-ro.sh still answers", args=args):
+                out = subprocess.run([pr_review.review_bash(), script, "-C", "head", *args], capture_output=True, encoding="utf-8")
+                self.assertEqual(out.returncode, 0, out.stderr)
 
         # Permission rules match text: the command named in the prompt must be one that agent.sh allows.
         fake = self.tmp / "bin"
         fake.mkdir()
-        pr_review.write(fake / "claude", '#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n')
+        pr_review.write(fake / "claude", '#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n'
+                        'echo "gh=$GH_TOKEN mds=$CLAUDE_CODE_DISABLE_CLAUDE_MDS scrub=$CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"\n')
         os.chmod(fake / "claude", 0o755)
         out = self.tmp / "args.txt"
-        env = {**os.environ, "PATH": str(fake) + os.pathsep + os.environ["PATH"]}
+        env = {**os.environ, "PATH": str(fake) + os.pathsep + os.environ["PATH"], "GH_TOKEN": "pipeline-only"}
         env.pop("PR_REVIEW_CLAUDE_ARGS", None)
         subprocess.run([pr_review.review_bash(), (work / "runner" / "agent.sh").as_posix(), "prompt", "claude",
                         work.as_posix(), "p.md", out.as_posix()], env=env, check=True, capture_output=True)
         with self.subTest("agent.sh allows the git command in the prompt"):
             self.assertIn(f"Bash({script}:*)", out.read_text(encoding="utf-8").splitlines())
+        with self.subTest("agent.sh isolates Claude"):
+            lines = out.read_text(encoding="utf-8").splitlines()
+            for flag in ("--restricted", "--safe-mode", "--strict-mcp-config"):
+                self.assertIn(flag, lines)
+            self.assertEqual(lines[lines.index("--tools") + 1], "Read,Grep,Glob,Bash")
+            self.assertEqual(lines[-1], "gh= mds=1 scrub=1")
+
+    @unittest.skipIf(os.name == "nt", "needs symbolic links")
+    def test_links_in_the_change_do_not_lead_out_of_the_snapshot(self):
+        secret = self.tmp / "secret.txt"
+        secret.write_text("outside-secret\n", encoding="utf-8")
+        os.symlink(secret, self.repo / "committed")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "change")
+        os.symlink(secret, self.repo / "untracked")
+        work = self.review("--prepare-only")
+        for name in ("committed", "untracked"):
+            with self.subTest(name):
+                self.assertFalse((work / "head" / name).is_symlink())
+                self.assertEqual((work / "head" / name).read_text(encoding="utf-8"), str(secret))
+                tree = subprocess.run(["git", "ls-tree", "HEAD", name], cwd=work / "head", capture_output=True, text=True).stdout
+                self.assertTrue(tree.startswith("120000 "), tree)
+        status = subprocess.run(["git", "status", "--porcelain"], cwd=work / "head", capture_output=True, text=True).stdout
+        self.assertEqual(status, "")
 
 
 if __name__ == "__main__":

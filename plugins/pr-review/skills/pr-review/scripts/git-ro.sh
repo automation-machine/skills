@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Read-only git for review stages. Takes the same arguments as git, limited to commands that read
 # history, and refuses options that write files (--output) or run programs (external diff, textconv,
-# filters, pager). Claude and Copilot reviewers may run only this, never git itself; see agent.sh.
+# filters, pager), or that read files outside the snapshot (--no-index and similar). Claude and Copilot reviewers may run only this, never git itself; see agent.sh.
 #
 #   git-ro.sh [-C <snapshot>] <log|show|diff|blame|status|merge-base|rev-parse|ls-files|ls-tree|cat-file> [args]
 #
@@ -47,6 +47,18 @@ for a in "$@"; do
     --o|--o=*|--ou*|--ext-diff|--textconv|--filters|--open-files-in-pager*|--paginate)
       echo "git-ro: option '$a' is not allowed in a review" >&2; exit 2 ;;
   esac
+  # Options that read a file named by path, which may be anywhere on the machine.
+  case "$sub:$a" in
+    *:--no-index|*:--pathspec-from*|*:--exclude-from*|ls-files:-X*|blame:--cont*|blame:--ignore-revs-f*|blame:-S*|diff:-O*|log:-O*|show:-O*)
+      echo "git-ro: option '$a' is not allowed in a review" >&2; exit 2 ;;
+  esac
+  # git diff compares two plain files, without --no-index too, as soon as one of them is outside the snapshot.
+  if [[ "$sub" == diff ]]; then
+    case "$a" in
+      /*|[A-Za-z]:[/\\]*|\\*|..|../*|*/..|*/../*|..\\*|*\\..\\*)
+        echo "git-ro: name paths relative to the snapshot and inside it, not '$a'" >&2; exit 2 ;;
+    esac
+  fi
   # cat-file accepts any unambiguous prefix of --textconv (from --t) and --filters (from --fi).
   # diff, log, show and blame accept no shortened form of them, and there --text is a real option.
   if [[ "$sub" == "cat-file" ]]; then

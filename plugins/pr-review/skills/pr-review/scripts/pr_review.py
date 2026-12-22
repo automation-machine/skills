@@ -92,6 +92,10 @@ MAX_LOOKUPS = 500
 VISIBILITY_RANK = {"PUBLIC": 0, "INTERNAL": 1, "PRIVATE": 2}
 SOURCE_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
+# A link in the reviewed change could point at any file on this machine, and reading the link would read that file.
+# Git then checks a link out as a small text file that holds its target.
+NO_SYMLINKS = ("--config", "core.symlinks=false")
+
 INSTRUCTION_FILES = re.compile(
     r"(^|/)(AGENTS|CLAUDE|REVIEW)\.md$|^\.agents/|^\.claude/|^\.codex/|^\.github/(copilot-instructions\.md|agents/|skills/)"
 )
@@ -208,7 +212,7 @@ class Workspace:
 
 def copy_revision(source: Path, dest: Path, sha: str) -> None:
     """Independent refs and index, shared read-only objects; source checkout stays untouched."""
-    run(["git", "-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--shared", "--no-checkout",
+    run(["git", "-c", "core.hooksPath=/dev/null", "clone", *NO_SYMLINKS, "--quiet", "--shared", "--no-checkout",
          "--", str(source), str(dest)])
     git(dest, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", "--detach", sha)
 
@@ -362,7 +366,7 @@ def snapshot_local(ws: Workspace, name: str, repo: Path, budget: Budget) -> tupl
     so the sibling's refs, branches and working tree are never changed.
     """
     dest = source_dest(ws, name)
-    run(["git", "-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--shared", "--no-checkout", "--", str(repo), str(dest)])
+    run(["git", "-c", "core.hooksPath=/dev/null", "clone", *NO_SYMLINKS, "--quiet", "--shared", "--no-checkout", "--", str(repo), str(dest)])
     url = ""
     try:
         url = git(repo, "remote", "get-url", "origin").strip()
@@ -400,7 +404,7 @@ def snapshot_remote(ws: Workspace, name: str, url: str, budget: Budget) -> tuple
     """
     dest = source_dest(ws, name)
     branch = default_branch(url, budget)
-    network(["git", "-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--depth", "1", "--single-branch",
+    network(["git", "-c", "core.hooksPath=/dev/null", "clone", *NO_SYMLINKS, "--quiet", "--depth", "1", "--single-branch",
              "--no-tags", "--no-checkout", "--branch", branch, "--", url, str(dest)], timeout=budget.timeout(300))
     sha = git(dest, "rev-parse", "HEAD").strip()
     git(dest, "remote", "set-url", "origin", redact(url))  # reviewers read this snapshot's .git
@@ -751,14 +755,19 @@ def snapshot_uncommitted(ws: Workspace) -> None:
                              + applied.stderr.decode(errors="replace") + "\nUse --committed-only to review commits only.")
     untracked = subprocess.run(["git", "ls-files", "--others", "--exclude-standard", "-z"],
                                cwd=ws.repo, capture_output=True).stdout.decode().split("\0")
+    links = []
     for rel in filter(None, untracked):
         src, dst = ws.repo / rel, head / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         if src.is_symlink():
-            dst.symlink_to(os.readlink(src))
+            dst.write_bytes(os.fsencode(os.readlink(src)))
+            links.append(rel)
         elif src.is_file():
             shutil.copy2(src, dst)
     git(head, "add", "-A")
+    for rel in links:  # recorded as the link it is, although head/ holds it as text
+        blob = git(head, "hash-object", "-w", "--no-filters", "--", rel).strip()
+        git(head, "update-index", "--cacheinfo", f"120000,{blob},{rel}")
     if not git(head, "status", "--porcelain").strip():
         ws.snapshot = False
         return

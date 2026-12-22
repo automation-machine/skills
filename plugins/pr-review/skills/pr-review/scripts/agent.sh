@@ -21,20 +21,33 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # git-ro.sh, which refuses options that write files or run programs (git --output, external diff).
 # Deliberately excluded: git itself, rg (--pre runs a program), find (-delete, -exec) and anything
 # that writes. Both CLIs deny output redirection such as "cat a > b" under these rules.
-READ_ONLY_COMMANDS=("$here/git-ro.sh" "ls" "cat" "grep" "head" "tail" "wc")
+GIT_RO=("$here/git-ro.sh")
 # The prompts name git-ro.sh as C:/..., while $here is /c/...; permission rules match the text of a command.
 if [[ "${OS:-}" == Windows_NT ]]; then
-  READ_ONLY_COMMANDS+=("$(cygpath -m "$here")/git-ro.sh")
+  GIT_RO+=("$(cygpath -m "$here")/git-ro.sh")
+fi
+READ_ONLY_COMMANDS=("${GIT_RO[@]}" "ls" "cat" "grep" "head" "tail" "wc")
+
+# The GitHub token is for the pipeline, not for a reviewer. Copilot may need it to sign in.
+if [[ "$agent" != copilot ]]; then
+  unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
 fi
 
 perm=()
 case "$agent" in
   claude)
-    perm=(--permission-mode dontAsk --strict-mcp-config --mcp-config '{"mcpServers":{}}' --disable-slash-commands --allowedTools Read Grep Glob)
-    for c in "${READ_ONLY_COMMANDS[@]}"; do perm+=("Bash($c:*)"); done
-    # ReportFindings is Claude Code's own review-output tool: a reviewer that calls it skips the JSON answer
-    # the pipeline parses, and the stage fails. Agent and Skill would leave the stage's fresh, pinned context.
-    perm+=(--disallowedTools Write Edit NotebookEdit ReportFindings Agent Skill)
+    # --restricted: files outside the work directory cannot be read, and user and project settings are ignored.
+    # --safe-mode and the variables below: no CLAUDE.md, memory, hooks, plugins or skills, neither the user's nor
+    # one that the reviewed change brings along. "manual" with prompts "none" denies whatever is not allowed here.
+    # --tools leaves out everything else, such as Write, Agent, and ReportFindings, which would replace the JSON
+    # answer that the pipeline parses. Bash may run git-ro.sh, and read-only commands inside the work directory.
+    perm=(--restricted --safe-mode --no-session-persistence --permission-mode manual --permission-prompts none
+          --strict-mcp-config --mcp-config '{"mcpServers":{}}' --disable-slash-commands
+          --tools "Read,Grep,Glob,Bash" --allowedTools Read Grep Glob)
+    for c in "${GIT_RO[@]}"; do perm+=("Bash($c:*)"); done
+    export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+    # Commands the reviewer runs do not get the sign-in token.
+    export CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
     ;;
   codex)
     perm=(--ignore-user-config --ignore-rules --ephemeral -c 'sandbox_mode="read-only"' -c 'approval_policy="never"')
