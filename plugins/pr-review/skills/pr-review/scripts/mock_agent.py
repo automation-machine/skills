@@ -38,7 +38,14 @@ def reply(obj: dict) -> None:
         workdir = Path(re.search(r"Work directory: `([^`]+)`", prompt).group(1))
         kinds = json.loads((workdir / 'meta' / 'discovery.json').read_text(encoding='utf-8'))['checks']
         obj.update(coverage=[{'check': k, 'status': 'pass', 'reason': 'Mock only.'} for k in kinds + ['cross-artifact']],
-                   sources=[], missing_context=[])
+                   sources=[], missing_context=[], files_not_read=[],
+                   files_read=(workdir / 'meta' / 'changed-files.txt').read_text(encoding='utf-8').splitlines())
+        if '# Stage: normalize' in prompt:
+            obj['files_read'] = []  # another tool's review does not say what it read
+        if stage == os.environ.get('PR_REVIEW_MOCK_OMIT_FILE_STAGE'):
+            obj['files_read'].pop()
+        if stage == os.environ.get('PR_REVIEW_MOCK_UNREAD_FILE_STAGE'):
+            obj['files_not_read'] = [{'path': obj['files_read'].pop(), 'reason': 'Mock: generated file.'}]
         if stage == os.environ.get('PR_REVIEW_MOCK_BAD_COVERAGE_STAGE'):
             obj['coverage'] = [{'check': ['implementation'], 'status': 'pass', 'reason': 'Malformed identifier.'}]
         if stage == os.environ.get('PR_REVIEW_MOCK_OMIT_COVERAGE_STAGE'):

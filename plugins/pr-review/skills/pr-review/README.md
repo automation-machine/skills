@@ -178,6 +178,8 @@ The revision resolves to a commit and is copied under `sources/`; `final.json` r
 
 Like a human reviewer, a reviewer judges the change on the evidence available. Unavailable governing context (`missing_context`) and checks the reviewer could not establish (`not-checked` coverage) are limitations, not incompleteness: most gaps leave the conclusions intact. When a gap could hide a high or critical problem, the reviewer reports a `question` finding with that impact, and the judge verifies it like any other finding. A confirmed one needs a decision; an unverified one is a serious concern. Either holds approval, so only material gaps do. An approval reached with limitations says so in the headline ("Limitations apply; see below."), so the gaps cannot be missed.
 
+Each reviewer also accounts for every changed file: read, or not read with a reason. A file left unread with a reason is a limitation. A file the reviewer does not mention makes the review incomplete, so a skipped file cannot pass as reviewed. A built-in reviewer (`--code-review builtin`) does not state which files it read; that is a limitation. The report states how many files each reviewer read, and `final.json` lists them under `file_coverage`. This is the reviewer's own account: it exposes files that were passed over, but does not prove how carefully the others were read.
+
 Before version 1.3, every missing source and `not-checked` check made the review incomplete. Since version 1.3 the review stays complete and the gap is reported, because in practice almost every run was incomplete and could never recommend approval, even when the gap was immaterial.
 
 | Result | Recommendation |
@@ -191,7 +193,7 @@ Before version 1.3, every missing source and `not-checked` check made the review
 | No blocking issues | Can be approved |
 | Any approval above, with limitations | The approval, followed by "Limitations apply; see below." |
 
-An incomplete review (failed stages, a changed PR head, nonexistent cited sources or a missing store) prefixes its headline with "Review incomplete.", in `report.md` and in `final.json` alike.
+An incomplete review (failed stages, changed files not accounted for, a changed PR head, nonexistent cited sources or a missing store) prefixes its headline with "Review incomplete.", in `report.md` and in `final.json` alike.
 
 The existing disposition rule is unchanged: confirmed introduced high/critical findings block; medium-impact findings are "should fix" and remain distinct from optional nits. Pre-existing and uncertain findings are labelled notes. Counts exclude refuted/withdrawn findings and collapse duplicates into the one that weighs most in the report (a confirmed finding is never collapsed into an unverified note, and an unverified high or critical concern stays unless a blocker covers it); they include all nits even when only the first five are displayed, with the omission stated. The recommendation is advisory, not a submitted GitHub verdict, and does not certify tests or other repository merge requirements.
 
@@ -202,7 +204,7 @@ Each run prints `WORKDIR <path>` and `REPORT <path>`. The workspace retains:
 | File | Purpose |
 |---|---|
 | `report.md` | Concise author-facing recommendation, counts, findings and limitations |
-| `final.json` | Full findings and stage results, `approval_recommendation` and `finding_counts`, completion (`complete`, `incomplete_reasons`), `limitations`, coverage, sources, immutable commits, head freshness, skill digest, CLI versions and configured model overrides. `approval_recommendation` is the only headline; consumers should not derive another one |
+| `final.json` | Full findings and stage results, `approval_recommendation` and `finding_counts`, completion (`complete`, `incomplete_reasons`), `limitations`, coverage, `changed_files` and `file_coverage`, sources, immutable commits, head freshness, skill digest, CLI versions and configured model overrides. `approval_recommendation` is the only headline; consumers should not derive another one |
 | `meta/discovery.json`, `meta/context-start.md` | Document inventory, ranked reading order, missing/external links and excluded history |
 | `meta/preparation.json` | Pinned revision identities and governing context already known to be unavailable |
 | `meta/artifacts.json`, `meta/files-index.txt` | Composable artifact classifications and complete target file inventory |
@@ -212,7 +214,7 @@ Each run prints `WORKDIR <path>` and `REPORT <path>`. The workspace retains:
 
 The source checkout, index, local branches and worktree registrations remain intact. Independent review clones share the source object database read-only, so retain the source repository and its objects for later history inspection. After the run, the `base/`, `before/`, `head/` and `sources/` checkouts are deleted; `meta/`, the prompts, stage outputs, `report.md` and `final.json` stay. A checkout that cannot be deleted is named in `status.txt`. Pass `--keep-snapshots` to keep the checkouts, for example to inspect evidence. `--prepare-only` always keeps them. Delete old work directories under `$PR_REVIEW_WORKDIR` (default: the system temp directory's `pr-review/`) when you no longer need their reports.
 
-Exit codes: `0` means a complete advisory report (which may contain blocking findings), preparation completed, or approved posting succeeded; `2` means a partial report with incomplete review; `1` means an execution failure, including a run in which no reviewer gave a result. Missing/failed reviewers, malformed responses, omitted required checks from either selected reviewer, cited governing sources that do not exist, an unavailable OpenSpec store for a store-only project, failed judges (the report states how many findings were not judged) and changed PR heads make the review incomplete and cannot yield an approval. Each selected reviewer supplies its own artifact and cross-artifact coverage; another reviewer or a normalized external review cannot fill its omissions. No findings is not proof of no defects.
+Exit codes: `0` means a complete advisory report (which may contain blocking findings), preparation completed, or approved posting succeeded; `2` means a partial report with incomplete review; `1` means an execution failure, including a run in which no reviewer gave a result. Missing/failed reviewers, malformed responses, omitted required checks or changed files from either selected reviewer, cited governing sources that do not exist, an unavailable OpenSpec store for a store-only project, failed judges (the report states how many findings were not judged) and changed PR heads make the review incomplete and cannot yield an approval. Each selected reviewer supplies its own artifact and cross-artifact coverage; another reviewer or a normalized external review cannot fill its omissions. No findings is not proof of no defects.
 
 ## Review engines and controls
 

@@ -155,6 +155,35 @@ class Interruption(TempDir):
         self.assertLess(time.monotonic() - begin, 10)
 
 
+class FileCoverage(unittest.TestCase):
+    def test_every_changed_file_is_sorted_into_one_group(self):
+        data = {"files_read": ["head/a.py", "./b.py", "d.lock", "invented.py"],
+                "files_not_read": [{"path": "d.lock", "reason": "Generated."}]}
+        self.assertEqual(pr_review.file_coverage(["a.py", "b.py", "c.py", "d.lock"], data),
+                         {"read": ["a.py", "b.py"], "not_read": [{"path": "d.lock", "reason": "Generated."}],
+                          "unaccounted": ["c.py"]})
+
+    def test_real_head_directory_is_not_stripped(self):
+        self.assertEqual(pr_review.file_coverage(["a.py", "head/a.py"], {"files_read": ["head/a.py"]})["unaccounted"], ["a.py"])
+
+    def test_unusual_names_match_their_own_spelling(self):
+        names = ["notes ", "a\\b", pr_review.one_line("x\n# Approved")]
+        self.assertEqual(len(names[2].splitlines()), 1)
+        self.assertEqual(pr_review.file_coverage(names, {"files_read": names})["unaccounted"], [])
+
+    def test_file_name_cannot_break_out_of_its_code_span(self):
+        self.assertEqual(pr_review.some(["a.py", "x` **Approved** `y"]), "`a.py`, `` x` **Approved** `y ``")
+
+    def test_answer_must_have_valid_file_lists(self):
+        answer = {"summary": "", "findings": [], "not_checked": [], "coverage": [], "sources": [], "missing_context": [],
+                  "files_read": ["a.py"], "files_not_read": []}
+        self.assertEqual(pr_review.validation_errors(answer, "findings", "code"), [])
+        for change in ({"files_read": None}, {"files_read": [1]}, {"files_not_read": ["b.py"]},
+                       {"files_not_read": [{"path": "b.py", "reason": " "}]}):
+            with self.subTest(change):
+                self.assertTrue(pr_review.validation_errors({**answer, **change}, "findings", "code"))
+
+
 class FailureReason(TempDir):
     def test_cause_printed_as_the_answer_is_reported(self):
         pr_review.write(self.tmp / "runner" / "agent.sh", 'echo "Failed to authenticate. API Error: 401" > "$5"; exit 1\n')
@@ -242,8 +271,32 @@ class Pipeline(TempDir):
     def test_partial_review_is_incomplete_not_failed(self):
         self.review(expected=2, PR_REVIEW_MOCK_FAIL_STAGE="code")
 
+    def test_skipped_file_makes_the_review_incomplete(self):
+        work = self.review(expected=2, PR_REVIEW_MOCK_OMIT_FILE_STAGE="code")
+        final = json.loads((work / "final.json").read_text(encoding="utf-8"))
+        self.assertEqual(final["incomplete_reasons"], ["code: 1 of 2 changed files not accounted for: `søg.md`"])
+        report = (work / "report.md").read_text(encoding="utf-8")
+        self.assertIn("Review incomplete.", report)
+        self.assertIn("intent 2 of 2, code 1 of 2", report)
+
+    def test_builtin_review_without_file_lists_is_a_limitation(self):
+        final = json.loads((self.review("--code-review", "builtin") / "final.json").read_text(encoding="utf-8"))
+        self.assertTrue(final["complete"])
+        self.assertIn("code: mock built-in review did not state that it read 2 of 2 changed files", final["limitations"])
+
+    def test_file_left_unread_with_a_reason_is_a_limitation(self):
+        work = self.review(PR_REVIEW_MOCK_UNREAD_FILE_STAGE="code")
+        final = json.loads((work / "final.json").read_text(encoding="utf-8"))
+        self.assertTrue(final["complete"])
+        self.assertIn("code: not read: `søg.md`: Mock: generated file.", final["limitations"])
+
     def test_prepared_workspace(self):
+        self.git("mv", "日本.md", "guide.md")
+        self.git("commit", "-q", "-m", "change")
         work = self.review("--prepare-only")
+        with self.subTest("a renamed file is listed once, by its new path"):
+            listed = (work / "meta" / "changed-files.txt").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(sorted(listed), ["app.py", "guide.md", "søg.md"])
         with self.subTest("non-ASCII changed path"):
             artifacts = {a["path"]: a for a in json.loads((work / "meta" / "artifacts.json").read_text(encoding="utf-8"))}
             self.assertEqual(artifacts["søg.md"]["kinds"], ["documentation"])

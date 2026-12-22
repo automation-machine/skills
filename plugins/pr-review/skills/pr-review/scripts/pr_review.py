@@ -163,6 +163,7 @@ class Workspace:
         self.warnings: list[str] = []
         self.copies: list[Path] = []
         self.context: dict = {}
+        self.changed_files: list[str] = []  # every file each reviewer must account for
         self.context_sources: list[dict] = []
         self.context_gaps: list[str] = []      # referenced repositories that could not be read: limitations
         self.context_errors: list[dict] = []   # their raw errors, which may contain local paths: final.json only
@@ -741,14 +742,20 @@ def snapshot_uncommitted(ws: Workspace) -> None:
                        f"reviewed as snapshot {ws.head_sha[:10]}. Your working tree was not modified.")
 
 
-def changed_paths(name_status: str) -> list[str]:
-    """Paths from `git diff --name-status -z`, unquoted; a rename or copy gives both its paths."""
+def changed_entries(name_status: str) -> list[list[str]]:
+    """The paths of each entry in `git diff --name-status -z`, unquoted: [path], or [old, new] for a rename or copy."""
     fields = iter(name_status.split("\0"))
-    paths = []
-    for status in fields:
-        if status:
-            paths += [next(fields) for _ in range(2 if status[0] in "RC" else 1)]
-    return list(dict.fromkeys(paths))
+    return [[next(fields) for _ in range(2 if status[0] in "RC" else 1)] for status in fields if status]
+
+
+def one_line(path: str) -> str:
+    """The path as reviewers see it: itself, or a JSON string when a line break or control character would split it."""
+    return path if path.isprintable() else json.dumps(path)
+
+
+def changed_paths(name_status: str) -> list[str]:
+    """Every path a change touches, including the old path of a rename."""
+    return list(dict.fromkeys(path for entry in changed_entries(name_status) for path in entry))
 
 
 def prepare(ws: Workspace, args: argparse.Namespace) -> None:
@@ -797,7 +804,10 @@ def prepare(ws: Workspace, args: argparse.Namespace) -> None:
     patch = git(review_repo, *readable, *span)
     write(meta / "diff.patch", patch)
     write(meta / "diffstat.txt", git(review_repo, *readable, "--stat", *span))
-    changed = changed_paths(git(review_repo, "diff", "--name-status", "-z", *span))
+    name_status = git(review_repo, "diff", "--name-status", "-z", *span)
+    changed = changed_paths(name_status)
+    ws.changed_files = [one_line(entry[-1]) for entry in changed_entries(name_status)]  # a renamed file counts once
+    write(meta / "changed-files.txt", "".join(path + "\n" for path in ws.changed_files))
     # Changed identifier lines help find documentation the PR makes stale.
     identifiers = '\n'.join(line[1:] for line in patch.splitlines() if line.startswith(('+', '-')) and not line.startswith(('+++', '---')))
     ws.context = prepare_context(ws.dir / 'base', review_repo, changed, description + '\n' + commits + '\n' + identifiers, meta)
@@ -1010,7 +1020,8 @@ def validation_errors(data: dict | None, key: str, stage: str) -> list[str]:
             if f.get('needs_decision') is True or f.get('type') in DECISION_TYPES:
                 errors += [f"{label}: {e}" for e in decision_errors(f.get('decision'))]
         if stage in ('intent', 'code'):
-            errors += [f'{k} array is required' for k in ('coverage', 'sources', 'missing_context') if not isinstance(data.get(k), list)]
+            errors += [f'{k} array is required' for k in ('coverage', 'sources', 'missing_context', 'files_read', 'files_not_read')
+                       if not isinstance(data.get(k), list)]
         errors += [f'{k} must be an array' for k in ('coverage', 'sources', 'missing_context')
                    if k in data and not isinstance(data[k], list)]
         for entry in data.get('coverage', []) if isinstance(data.get('coverage'), list) else []:
@@ -1023,7 +1034,10 @@ def validation_errors(data: dict | None, key: str, stage: str) -> list[str]:
                 errors.append(f"invalid source entry {json.dumps(entry, default=str)[:120]}")
             elif UNSPECIFIC_PATH.search(entry['path']):
                 errors.append(f"source path {entry['path'][:80]!r} must be one exact file path (one entry per file)")
-        for k in ('not_checked', 'missing_context'):
+        for entry in data.get('files_not_read', []) if isinstance(data.get('files_not_read'), list) else []:
+            if not isinstance(entry, dict) or not all(isinstance(entry.get(k), str) and entry[k].strip() for k in ('path', 'reason')):
+                errors.append(f"files_not_read entry {json.dumps(entry, default=str)[:120]} needs path and reason")
+        for k in ('not_checked', 'missing_context', 'files_read'):
             if isinstance(data.get(k), list) and any(not isinstance(v, str) for v in data[k]):
                 errors.append(f'{k} entries must be strings')
     if key == 'verdicts':
@@ -1245,6 +1259,41 @@ def deduplicate(findings: list[dict]) -> list[dict]:
     return kept
 
 
+def file_coverage(changed: list[str], data: dict) -> dict:
+    """Which changed files a reviewer says it read, left unread with a reason, or did not mention at all.
+
+    This is the reviewer's own account. It exposes a file that was passed over, not one that was read badly.
+    """
+    known = set(changed)
+
+    def name(path: str) -> str:
+        """The changed file meant, also when written as a workspace path such as head/src/app.py."""
+        if path in known:
+            return path
+        path = path.strip().replace("\\", "/")
+        path = path[2:] if path.startswith("./") else path
+        short = re.sub(r"^(head|before)/", "", path)
+        return short if short in known else path
+
+    unread = {name(entry["path"]): entry["reason"] for entry in data.get("files_not_read") or []}
+    read = {name(path) for path in data.get("files_read") or []} - set(unread)
+    return {"read": [p for p in changed if p in read],
+            "not_read": [{"path": p, "reason": unread[p]} for p in changed if p in unread],
+            "unaccounted": [p for p in changed if p not in read and p not in unread]}
+
+
+def code_span(text: str) -> str:
+    """Markdown code that the text cannot break out of; the PR author chooses the file names."""
+    if "`" not in text:
+        return f"`{text}`"
+    fence = "`" * (max(map(len, re.findall("`+", text))) + 1)
+    return f"{fence} {text} {fence}"
+
+
+def some(paths: list[str], limit: int = 10) -> str:
+    return ", ".join(code_span(p) for p in paths[:limit]) + (f" and {len(paths) - limit} more" if len(paths) > limit else "")
+
+
 def location(f: dict) -> str:
     if not f.get("file"):
         return "general"
@@ -1345,7 +1394,8 @@ def _recommendation(groups: dict[str, list[dict]], incomplete: list[str], only: 
 
 
 def render_report(title: str, head: str, groups: dict[str, list[dict]], incomplete: list[str],
-                  limitations: list[str], only: str | None = None, context: list[str] = ()) -> str:
+                  limitations: list[str], only: str | None = None, context: list[str] = (),
+                  files_read: str = '') -> str:
     counts = {d: len(items) for d, items in groups.items()}
     total = sum(counts.values())
     labels = {'blocking': ('blocker', 'blockers'), 'decision-needed': ('decision needed', 'decisions needed'),
@@ -1368,6 +1418,8 @@ def render_report(title: str, head: str, groups: dict[str, list[dict]], incomple
         out += ['## Limitations', ''] + [f'- {item}' for item in dict.fromkeys(limitations)] + ['']
     if context:
         out += ['## Review context', ''] + [f'- {item}' for item in dict.fromkeys(context)] + ['']
+    if files_read:
+        out += [files_read, '']
     out += [f'Static review; tests were not run. Reviewed head: `{head}`. Recommendation only.', '']
     return '\n'.join(out)
 
@@ -1406,6 +1458,21 @@ def synthesize(runner: Runner, args: argparse.Namespace, agents: dict[str, str],
         for entry in (data or {}).get('coverage', []):
             if entry['status'] == 'not-checked':
                 gaps.append(f"{stage}: {entry['check']}: {entry['reason']}")
+    files = {stage: file_coverage(ws.changed_files, results[stage]) for stage in ('intent', 'code') if results.get(stage)}
+    for stage, seen in files.items():
+        if stage == 'code' and ws.code_mode in BUILTIN_REVIEW.values() and seen['unaccounted']:
+            # A built-in reviewer has no such list to fill in, so its silence does not mean that it skipped a file.
+            gaps.append(f"code: {ws.code_mode} did not state that it read {len(seen['unaccounted'])} of "
+                        f"{len(ws.changed_files)} changed files")
+        elif seen['unaccounted']:
+            ws.incomplete.append(f"{stage}: {len(seen['unaccounted'])} of {len(ws.changed_files)} changed files not "
+                                 f"accounted for: {some(seen['unaccounted'])}")
+        reasons: dict[str, list[str]] = {}
+        for entry in seen['not_read']:
+            reasons.setdefault(' '.join(entry['reason'].split()), []).append(entry['path'])
+        gaps.extend(f"{stage}: not read: {some(paths)}: {reason}" for reason, paths in reasons.items())
+    files_read = ', '.join(f"{stage} {len(seen['read'])} of {len(ws.changed_files)}" for stage, seen in files.items())
+    files_read = f'Changed files read, as stated by each reviewer: {files_read}.' if files_read else ''
     for data in results.values():
         for source in (data or {}).get('sources', []):
             roots = {'base': ws.dir / 'base', 'head': ws.dir / 'head', 'before': ws.dir / 'before',
@@ -1428,7 +1495,7 @@ def synthesize(runner: Runner, args: argparse.Namespace, agents: dict[str, str],
     context = [w for w in ws.warnings if not w.startswith('Merged PR:') and 'answer broke the output format' not in w]
     only = getattr(args, 'only', None)
     report = write(ws.dir / 'report.md', render_report(ws.title, ws.head_sha, groups, ws.incomplete, limitations,
-                                                       only, context))
+                                                       only, context, files_read))
     write(ws.dir / "final.json", json.dumps({
         "base_tree": getattr(ws, "base_tree", None),
         "head_tree": getattr(ws, "head_tree", None),
@@ -1438,6 +1505,7 @@ def synthesize(runner: Runner, args: argparse.Namespace, agents: dict[str, str],
         "stages": runner.stages,
         "context_sources": ws.context_sources, "context_errors": ws.context_errors,
         "artifact_checks": ws.context.get('checks', []),
+        "changed_files": ws.changed_files, "file_coverage": files,
         "freshness": ws.freshness, "skill_digest": ws.skill_version or skill_digest(),
         "elapsed_seconds": ws.elapsed_seconds,
         "configured_models": {a: v['model'] for a, v in settings.items()},

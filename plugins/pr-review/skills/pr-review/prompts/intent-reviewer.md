@@ -45,6 +45,8 @@ Use IDs `I1`, `I2`, ... with lens `intent`, `architecture`, `evidence` or `docum
   "findings": [ /* finding objects, as specified in the output contract */ ],
   "coverage": [{"check": "cross-artifact", "status": "pass | finding | not-applicable | not-checked", "reason": "..."}],
   "sources": [{"path": "...", "revision": "base | head | before | external source name", "role": "...", "reason": "..."}],
+  "files_read": ["path/from/meta/changed-files.txt"],
+  "files_not_read": [{"path": "...", "reason": "..."}],
   "missing_context": [],
   "not_checked": ["What you could not verify, and why."]
 }
