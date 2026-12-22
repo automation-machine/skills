@@ -39,13 +39,19 @@ if stage == os.environ.get('PR_REVIEW_MOCK_MALFORMED_STAGE'):
     sys.exit(0)
 
 
+def file_list() -> str:
+    """The list this reviewer must account for: the whole change, or its part of a large one."""
+    match = re.search(r"every path in `([^`]+)`", prompt)
+    return match.group(1) if match else 'meta/changed-files.txt'
+
+
 def reply(obj: dict) -> None:
     if 'findings' in obj:
         workdir = Path(re.search(r"Work directory: `([^`]+)`", prompt).group(1))
         kinds = json.loads((workdir / 'meta' / 'discovery.json').read_text(encoding='utf-8'))['checks']
         obj.update(coverage=[{'check': k, 'status': 'pass', 'reason': 'Mock only.'} for k in kinds + ['cross-artifact']],
                    sources=[], missing_context=[], files_not_read=[],
-                   files_read=(workdir / 'meta' / 'changed-files.txt').read_text(encoding='utf-8').splitlines())
+                   files_read=(workdir / file_list()).read_text(encoding='utf-8').splitlines())
         if '# Stage: normalize' in prompt:
             obj['files_read'] = []  # another tool's review does not say what it read
         if stage == os.environ.get('PR_REVIEW_MOCK_OMIT_FILE_STAGE'):
@@ -84,10 +90,7 @@ def reply(obj: dict) -> None:
 
 def first_changed_file() -> str | None:
     workdir = re.search(r"Work directory: `([^`]+)`", prompt).group(1)
-    for line in (Path(workdir) / "meta" / "files.txt").read_text(encoding='utf-8').splitlines():
-        if line.strip():
-            return line.split("\t")[-1]
-    return None
+    return next(iter((Path(workdir) / file_list()).read_text(encoding='utf-8').splitlines()), None)
 
 
 def input_items() -> list:
@@ -131,7 +134,7 @@ if stage == "intent":
                                  "recommended": None,
                                  "reason": "Mock: neither source shows which transport is deployed."})],
            "not_checked": ["Mock: runtime behavior was not executed."]})
-elif stage == "code":
+elif re.fullmatch(r"code(-p\d+)?", stage):
     reply({"summary": "Mock code review.",
            "findings": [
                finding("C1", "correctness", "bug", "high", "Off-by-one drops the last item."),

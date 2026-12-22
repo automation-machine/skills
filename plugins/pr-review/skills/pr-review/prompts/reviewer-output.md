@@ -15,7 +15,7 @@ The pipeline validates your JSON block against these rules. An entry that breaks
 - `not-applicable`: there is nothing to check for your lens. This includes a check that belongs to the other reviewer's lens; say so in `reason`.
 - `not-checked`: only when the check falls within your lens, matters for this change, and you could not establish it. Say what you could not establish; it is reported as a limitation.
 
-**Files.** Account for every path in `meta/changed-files.txt`, one path per line, exactly once and spelled as it is there (a name with control characters is written as a quoted JSON string).
+**Files.** Account for every path in `{{FILES}}`, one path per line, exactly once and spelled as it is there (a name with control characters is written as a quoted JSON string).
 
 - `files_read`: you read the file's whole change in this review. Do not infer it from the file name, the diffstat or a search hit. For a deleted, binary or purely renamed file, what the diff shows is enough.
 - `files_not_read`: you did not read all of it. Give the reason, for example that it is a generated lockfile. It is reported as a limitation.

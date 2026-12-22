@@ -1,7 +1,7 @@
 ---
 name: pr-review
 metadata:
-  version: "1.9.0"
+  version: "1.10.0"
   category: Coding
 description: Intent-aware review of a pull request or of local changes, with independent reviewers and a blinded judge, each in a fresh agent process. Checks intent, architecture, evidence and documentation alongside correctness, security and maintainability. Use when the user explicitly asks for /pr-review or $pr-review. With a PR number or URL it reviews that PR; without one it reviews the local working tree, including uncommitted changes, against the default branch.
 ---
@@ -30,6 +30,8 @@ Arguments: `$ARGUMENTS`. If that appears literally as `$ARGUMENTS`, take them fr
 | A GitHub pull request | `<number>` or the PR URL |
 | A different judge model | `--judge-agent codex` (or `claude`, `copilot`) |
 | Check another review's findings (a `/review`, another review tool or a colleague) | `--external <file with that review>` |
+| A very large change, with fewer or more code reviewers | `--max-parts <n>` (default 8; each one uses the tokens of a full code review) |
+| Lockfiles and generated files too | `--include-generated` |
 | A faster review that always runs the code review too (uses more tokens) | `--parallel` |
 
 Run the review without posting. Posting submits the whole `report.md` as one review comment, so present that report as the proposed comment and obtain approval before any GitHub submission, following the host workspace's coordination rules. After approval, post the same report without rerunning reviewers:

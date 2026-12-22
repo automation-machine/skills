@@ -25,8 +25,9 @@ import tempfile
 import time
 from pathlib import Path
 
-from discovery import prepare_context, inventory, openspec_configs, text_file
+from discovery import classify, historical, prepare_context, inventory, openspec_configs, text_file
 from processes import pause, remove_tree, run_tree, stop_on_signals
+from scope import file_diffs, generated_paths, plan_parts
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 PROMPTS = SKILL_DIR / "prompts"
@@ -80,6 +81,7 @@ TEMPORARY = re.compile(
     r"|temporarily unavailable|service unavailable|bad gateway|internal server error|timed? ?out"
     r"|connection (?:error|reset|refused|closed|aborted)|error connecting|network error|fetch failed|socket hang up"
     r"|stream disconnected|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND", re.I)
+PARALLEL_PARTS = 4  # code reviewers of a large change running at once
 MAX_OPTIONAL = 5
 MAX_AUTO_SOURCES = 5
 # One time budget for all referenced-repository network steps, so slow remotes cannot stall
@@ -177,6 +179,9 @@ class Workspace:
         self.copies: list[Path] = []
         self.context: dict = {}
         self.changed_files: list[str] = []  # every file each reviewer must account for
+        self.generated_files: list[str] = []  # changed, but left out of the review
+        self.parts: list[dict] = []  # how the code review is divided; one part unless the change is large
+        self.part_note = self.part_gap = ""  # reported only when the divided code review runs
         self.context_sources: list[dict] = []
         self.context_gaps: list[str] = []      # referenced repositories that could not be read: limitations
         self.context_errors: list[dict] = []   # their raw errors, which may contain local paths: final.json only
@@ -770,9 +775,34 @@ def changed_entries(name_status: str) -> list[list[str]]:
     return [[next(fields) for _ in range(2 if status[0] in "RC" else 1)] for status in fields if status]
 
 
+def checks_for(paths: list[str]) -> list[str]:
+    return sorted({kind for path in paths if not historical(path) for kind in classify(path)})
+
+
+def plan_review(ws: Workspace, files: dict[str, tuple[list[str], str]], max_parts: int) -> None:
+    """Divide a large change between several code reviewers. `files` maps each listed path to (its paths, its diff)."""
+    parts, oversized = plan_parts([(name, len(diff)) for name, (_, diff) in files.items()], max_parts)
+    ws.parts = [{"files": names, "checks": checks_for([p for name in names for p in files[name][0]])} for names in parts]
+    size = f"{len(files)} files, {sum(diff.count(chr(10)) for _, diff in files.values()):,} lines of diff"
+    if len(parts) > 1:
+        for number, names in enumerate(parts, 1):
+            folder = ws.dir / "meta" / "parts" / f"p{number}"
+            write(folder / "files.txt", "".join(name + "\n" for name in names))
+            write(folder / "diff.patch", "".join(files[name][1] for name in names))
+        ws.part_note = (f"Large change ({size}): the code review was divided into {len(parts)} parts. "
+                        "Problems that span parts are easier to miss; smaller pull requests get a better review.")
+    if oversized:
+        ws.part_gap = (f"The change is larger than one reviewer can read closely ({size} in {len(parts)} "
+                       f"part{'s' if len(parts) > 1 else ''}), so problems are easier to miss. Split the pull "
+                       "request, or raise --max-parts if it is at its limit.")
+
+
 def one_line(path: str) -> str:
-    """The path as reviewers see it: itself, or a JSON string when a line break or control character would split it."""
-    return path if path.isprintable() else json.dumps(path)
+    """The path as reviewers see it: itself, or a JSON string when a line break or control character would split it.
+
+    A path that starts with a quote is written as JSON too, so that no two paths look the same.
+    """
+    return path if path.isprintable() and not path.startswith('"') else json.dumps(path)
 
 
 def changed_paths(name_status: str) -> list[str]:
@@ -817,22 +847,49 @@ def prepare(ws: Workspace, args: argparse.Namespace) -> None:
     span = (ws.merge_base, ws.head_sha)
     review_repo = ws.dir / 'head'
     # Git quotes and escapes non-ASCII paths by default ("s\\303\\270g.md"), which names no real file.
-    readable = ("-c", "core.quotePath=false", "diff", "--no-color")
+    readable = ("-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--submodule=short")
     files = git(review_repo, *readable, "--name-status", *span)
     commits = git(review_repo, "log", "--no-color", "--format=%h %s%n%n%b%n---", f"{ws.merge_base}..{ws.head_sha}")
     write(meta / "description.md", description)
     write(meta / "commits.txt", commits)
     write(meta / "files.txt", files)
-    patch = git(review_repo, *readable, *span)
-    write(meta / "diff.patch", patch)
     write(meta / "diffstat.txt", git(review_repo, *readable, "--stat", *span))
     name_status = git(review_repo, "diff", "--name-status", "-z", *span)
     changed = changed_paths(name_status)
-    ws.changed_files = [one_line(entry[-1]) for entry in changed_entries(name_status)]  # a renamed file counts once
+
+    def raw_diff(*paths: str) -> bytes:
+        limit = ["--", *(f":(literal){p}" for p in paths)] if paths else []
+        return subprocess.run(["git", *readable, *span, *limit], cwd=review_repo, capture_output=True, check=True).stdout
+
+    entries = changed_entries(name_status)
+    diffs = file_diffs(raw_diff(), entries, lambda entry: raw_diff(*entry))
+    patch = "".join(diffs)
+    declared, lockfiles = (set(), set()) if args.include_generated else generated_paths(ws.dir / 'base', changed)
+    generated = declared | lockfiles
+    # A rename is left out only when both its paths are generated. A change of generated files alone is reviewed.
+    kept = [n for n, entry in enumerate(entries) if not generated.issuperset(entry)] or list(range(len(entries)))
+    left_out = [n for n in range(len(entries)) if n not in set(kept)]
+    ws.changed_files = [one_line(entries[n][-1]) for n in kept]  # a renamed file counts once
     write(meta / "changed-files.txt", "".join(path + "\n" for path in ws.changed_files))
+    write(meta / "diff.patch", "".join(diffs[n] for n in kept))
+    if left_out:
+        ws.generated_files = [one_line(entries[n][-1]) for n in left_out]
+        write(meta / "generated-files.txt", "".join(path + "\n" for path in ws.generated_files))
+        write(meta / "diff-generated.patch", "".join(diffs[n] for n in left_out))
+        locked = [one_line(entries[n][-1]) for n in left_out if not declared.issuperset(entries[n])]
+        others = [path for path in ws.generated_files if path not in set(locked)]
+        if locked:
+            # They decide which dependencies get installed, so an approval must not look as if it covered them.
+            ws.context_gaps.append(f"Lockfiles not reviewed ({len(locked)}): {some(locked)}. Check that the dependency "
+                                   "changes are expected, or pass --include-generated.")
+        if others:
+            ws.warnings.append(f"Generated files not reviewed ({len(others)}): {some(others)}. "
+                               "Pass --include-generated to review them.")
+    plan_review(ws, {one_line(entries[n][-1]): (entries[n], diffs[n]) for n in kept}, args.max_parts)
     # Changed identifier lines help find documentation the PR makes stale.
     identifiers = '\n'.join(line[1:] for line in patch.splitlines() if line.startswith(('+', '-')) and not line.startswith(('+++', '---')))
     ws.context = prepare_context(ws.dir / 'base', review_repo, changed, description + '\n' + commits + '\n' + identifiers, meta)
+    ws.context['checks'] = sorted({check for part in ws.parts for check in part['checks']})
     auto_text = None
     if not args.no_auto_context:
         # Prose selects referenced repositories: the description, commits, governing documents and changed
@@ -849,6 +906,7 @@ def prepare(ws: Workspace, args: argparse.Namespace) -> None:
     ws.head_tree = git(ws.dir / 'head', 'rev-parse', 'HEAD^{tree}').strip()
     write(meta / 'preparation.json', json.dumps({'base_sha': ws.base_sha, 'head': ws.head_sha,
           'merge_base': ws.merge_base, 'skill_digest': ws.skill_version,
+          'changed_files': len(ws.changed_files), 'generated_files': ws.generated_files, 'parts': ws.parts,
           'missing_context': ws.incomplete, 'limitations': ws.context_gaps, 'warnings': ws.warnings,
           'context_errors': ws.context_errors}, indent=2) + '\n')
 
@@ -907,12 +965,19 @@ class Runner:
                        "(what is being reviewed) in the work directory.\n")
         return header + "\n"
 
-    def prompt(self, template: str, stage: str, input_path: Path | None = None) -> Path:
+    def prompt(self, template: str, stage: str, input_path: Path | None = None, part: int = 0) -> Path:
+        """Write a stage's prompt. `part` is the 1-based part of a divided code review, or 0 for the whole change."""
         body = self.fragment(template).replace("{{INPUT}}", input_path.as_posix() if input_path else "(none)")
         if '{{OUTPUT_CONTRACT}}' in body:
             # Reviewers get the exact finding format and the activated check IDs in the prompt itself.
-            checks = ', '.join(f'`{c}`' for c in self.ws.context.get('checks', [])) or '(none activated)'
-            body = body.replace('{{OUTPUT_CONTRACT}}', self.fragment('reviewer-output.md').replace('{{CHECKS}}', checks))
+            checks = ', '.join(f'`{c}`' for c in (
+                self.ws.parts[part - 1]['checks'] if part else self.ws.context.get('checks', []))) or '(none activated)'
+            listed = f"meta/parts/p{part}/files.txt" if part else "meta/changed-files.txt"
+            body = body.replace('{{OUTPUT_CONTRACT}}', self.fragment('reviewer-output.md').replace('{{CHECKS}}', checks)
+                                .replace('{{FILES}}', listed))
+            if part:
+                intro = self.fragment('part.md').replace('{{PART}}', str(part)).replace('{{TOTAL}}', str(len(self.ws.parts)))
+                body = (intro.replace('{{FILES}}', listed).replace('{{DIFF}}', f"meta/parts/p{part}/diff.patch") + body)
         # One finding format, shared by the reviewer contract and the normalize stage.
         body = body.replace('{{FINDING_FORMAT}}', self.fragment('finding-format.md').rstrip('\n'))
         return write(self.ws.dir / "prompts" / f"{stage}.md", self.work_header() + body)
@@ -1024,8 +1089,45 @@ def code_stage(runner: Runner, agent: str, mode: str) -> dict | None:
             ws.code_mode = BUILTIN_REVIEW[agent]
             return data
         ws.warnings.append(f"No built-in review result from {agent}; used the pipeline's own code reviewer.")
+        runner.stages.pop("code", None)  # the review below replaces the failed conversion, whatever its stages are called
     ws.code_mode = "pipeline code-reviewer prompt"
-    return runner.call(agent, "code", runner.prompt("code-reviewer.md", "code"), "findings")
+    if ws.part_note:
+        ws.warnings.append(ws.part_note)
+    if ws.part_gap:
+        ws.context_gaps.append(ws.part_gap)
+    if len(ws.parts) < 2:
+        return runner.call(agent, "code", runner.prompt("code-reviewer.md", "code"), "findings")
+
+    def review_part(number: int) -> dict | None:
+        stage = f"code-p{number}"
+        return runner.call(agent, stage, runner.prompt("code-reviewer.md", stage, part=number), "findings")
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=PARALLEL_PARTS) as pool:
+        return merge_parts(ws, list(pool.map(review_part, range(1, len(ws.parts) + 1))))
+
+
+def merge_parts(ws: Workspace, answers: list[dict | None]) -> dict | None:
+    """One code review from the parts' answers. A failed part leaves its files unaccounted for, so it cannot be missed."""
+    done = [(number, data) for number, data in enumerate(answers, 1) if data is not None]
+    if not done:
+        return None
+    merged = {key: [] for key in ('findings', 'coverage', 'sources', 'files_read', 'files_not_read', 'missing_context',
+                                  'not_checked')}
+    merged['summary'] = '\n'.join(f"Part {number}: {data['summary']}" for number, data in done)
+    for number, data in done:
+        part = ws.parts[number - 1]
+        covered = {entry['check'] for entry in data['coverage']}
+        ws.incomplete += [f"code part {number}: No coverage result for {check}"
+                          for check in part['checks'] + ['cross-artifact'] if check not in covered]
+        merged['findings'] += [{**f, 'id': f"P{number}-{f['id']}"} for f in data['findings']]
+        merged['coverage'] += [{**entry, 'reason': f"part {number}: {entry['reason']}"} for entry in data['coverage']]
+        # Only its own files: a reviewer cannot vouch for a file that belongs to another part.
+        seen = file_coverage(part['files'], data)
+        merged['files_read'] += seen['read']
+        merged['files_not_read'] += seen['not_read']
+        for key in ('sources', 'missing_context', 'not_checked'):
+            merged[key] += [item for item in data[key] if item not in merged[key]]
+    return merged
 
 
 def builtin_review(runner: Runner, agent: str) -> dict | None:
@@ -1068,7 +1170,7 @@ def validation_errors(data: dict | None, key: str, stage: str) -> list[str]:
                     errors.append(f"{label}: {field} {str(f.get(field))[:40]!r} is not one of {', '.join(sorted(allowed))}")
             if f.get('needs_decision') is True or f.get('type') in DECISION_TYPES:
                 errors += [f"{label}: {e}" for e in decision_errors(f.get('decision'))]
-        if stage in ('intent', 'code'):
+        if stage == 'intent' or re.fullmatch(r'code(-p\d+)?', stage):
             errors += [f'{k} array is required' for k in ('coverage', 'sources', 'missing_context', 'files_read', 'files_not_read')
                        if not isinstance(data.get(k), list)]
         errors += [f'{k} must be an array' for k in ('coverage', 'sources', 'missing_context')
@@ -1571,7 +1673,8 @@ def synthesize(runner: Runner, args: argparse.Namespace, agents: dict[str, str],
         "stages": runner.stages, "retries": runner.retried,
         "context_sources": ws.context_sources, "context_errors": ws.context_errors,
         "artifact_checks": ws.context.get('checks', []),
-        "changed_files": ws.changed_files, "file_coverage": files,
+        "changed_files": ws.changed_files, "generated_files": ws.generated_files, "file_coverage": files,
+        "parts": ws.parts,
         "freshness": ws.freshness, "skill_digest": ws.skill_version or skill_digest(),
         "elapsed_seconds": ws.elapsed_seconds,
         "configured_models": {a: v['model'] for a, v in settings.items()},
@@ -1660,6 +1763,11 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--retries", type=int, default=int(env("PR_REVIEW_RETRIES", "2")),
                    help="New attempts for an agent call that fails temporarily, such as on a rate limit or a "
                         "network error. 0 turns this off. Default: 2.")
+    p.add_argument("--max-parts", type=int, default=int(env("PR_REVIEW_MAX_PARTS", "8")),
+                   help="Most code reviewers a large change is divided between; each one costs a full code review. "
+                        "1 turns this off. Default: 8.")
+    p.add_argument("--include-generated", action="store_true",
+                   help="Also review lockfiles and files that the target branch marks linguist-generated.")
     p.add_argument("--workdir", help="Where review workspaces are created. Default: $PR_REVIEW_WORKDIR or the temp directory.")
     p.add_argument("--keep-snapshots", action="store_true",
                    help="Keep the base/, before/ and head/ checkouts in the work directory after the run.")

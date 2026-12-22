@@ -26,6 +26,8 @@ Every agent in this review reads this file. It defines the workspace, the rules 
 | `meta/commits.txt` | Commit messages: also claims |
 | `meta/diff.patch`, `meta/files.txt`, `meta/diffstat.txt` | The change: full diff, changed files, size per file |
 | `meta/changed-files.txt` | Exact path of every changed file, one per line; reviewers account for each one in their answer |
+| `meta/generated-files.txt`, `meta/diff-generated.patch` | Only if present: lockfiles and other generated files in the change. They are left out of `meta/changed-files.txt` and `meta/diff.patch` and need no review; look there when another finding depends on them |
+| `meta/parts/` | Only if present: how a large change is divided between code reviewers |
 | `meta/docs-index.txt` | Candidate governing documents found in `base/` |
 | `meta/context-start.md`, `meta/discovery.json` | Reading order with reasons, canonical specs, active changes, excluded history, missing links and external references |
 | `meta/files-index.txt`, `meta/artifacts.json` | Full target file inventory and composable artifact classifications for changed paths |
