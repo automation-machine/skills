@@ -26,6 +26,12 @@ if repairing:
 if stage == os.environ.get('PR_REVIEW_MOCK_ERROR_OUTPUT_STAGE'):
     print('WARNING: sandbox setup\nError: failed to initialize client: Read-only file system (os error 30)')
     sys.exit(0)
+if stage == os.environ.get('PR_REVIEW_MOCK_OVERLOADED_ONCE_STAGE'):
+    marker = prompt_path.with_name(stage + '.overloaded')
+    if not marker.exists():
+        marker.touch()
+        print('API Error: 529 Overloaded')
+        sys.exit(1)
 if stage == os.environ.get('PR_REVIEW_MOCK_FAIL_STAGE'):
     sys.exit(1)
 if stage == os.environ.get('PR_REVIEW_MOCK_MALFORMED_STAGE'):

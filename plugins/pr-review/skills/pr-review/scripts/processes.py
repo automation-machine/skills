@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 _running: set[_Tree] = set()
@@ -114,6 +115,14 @@ def stop_all() -> None:
     _stopping = True
     for tree in list(_running):
         tree.kill()
+
+
+def pause(seconds: float) -> bool:
+    """Wait; return False as soon as the review is being stopped, so that waiting never delays an interrupt."""
+    end = time.monotonic() + seconds
+    while not _stopping and time.monotonic() < end:
+        time.sleep(min(0.25, max(0.0, end - time.monotonic())))
+    return not _stopping
 
 
 def stop_on_signals() -> None:

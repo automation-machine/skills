@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -184,6 +185,96 @@ class FileCoverage(unittest.TestCase):
                 self.assertTrue(pr_review.validation_errors({**answer, **change}, "findings", "code"))
 
 
+class Retry(TempDir):
+    """agent.sh fails with the given messages, one per attempt, and then succeeds."""
+
+    def run_stage(self, *failures, retries=2, delays=(0, 0), to='"$5"'):
+        for n, message in enumerate(failures, 1):
+            pr_review.write(self.tmp / f"fail{n}", message)
+        pr_review.write(self.tmp / "runner" / "agent.sh",
+                        'cd "$3"; echo x >> tries; n=$(($(wc -l < tries)))\n'
+                        f'if [ -f "fail$n" ]; then cat "fail$n" >{to}; exit 1; fi\necho fine > "$5"\n')
+        ws = pr_review.Workspace()
+        ws.dir = self.tmp
+        runner = pr_review.Runner(ws, 30, retries)
+        with patch.object(pr_review, "RETRY_DELAYS", delays):
+            code = runner.agent_sh("code", "prompt", "claude", self.tmp, "p.md", self.tmp / "out.txt")
+        return code, len((self.tmp / "tries").read_text().split()), runner
+
+    def test_temporary_failure_is_repeated_until_it_works(self):
+        code, tries, runner = self.run_stage("API Error: 529 Overloaded", "API Error: Connection reset")
+        self.assertEqual((code, tries, runner.retried), (0, 3, {"code": 2}))
+        self.assertEqual((self.tmp / "out.txt").read_text().strip(), "fine")
+        self.assertIn("retry 1 of 2", runner.events[0])
+
+    def test_attempts_are_limited(self):
+        code, tries, runner = self.run_stage(*["API Error: 429 Too many requests"] * 5)
+        self.assertEqual((code, tries), (1, 3))
+        self.assertIn("after 3 attempts", runner.events[-1])
+
+    def test_zero_turns_retries_off(self):
+        self.assertEqual(self.run_stage("API Error: 529 Overloaded", retries=0)[:2], (1, 1))
+
+    def test_permanent_failure_is_not_repeated(self):
+        self.assertEqual(self.run_stage("Failed to authenticate. API Error: 401 Invalid bearer token")[:2], (1, 1))
+
+    def test_error_is_found_wherever_the_cli_writes_it(self):
+        for to in ('"$5"', '"$5.log"', "&2"):
+            with self.subTest(to):
+                (self.tmp / "tries").unlink(missing_ok=True)
+                self.assertEqual(self.run_stage("ERROR: stream disconnected before completion", to=to)[:2], (0, 2))
+
+    def test_reviewed_code_in_the_log_does_not_decide(self):
+        self.assertEqual(self.run_stage("if quota: raise Unauthorized  # billing\nERROR: stream disconnected before completion\n",
+                                        to='"$5.log"')[:2], (0, 2))
+        (self.tmp / "tries").unlink()
+        self.assertEqual(self.run_stage("except TimeoutError:  # timed out, rate limit\nunknown model\n",
+                                        to='"$5.log"')[:2], (1, 1))
+
+    def test_waits_are_as_documented(self):
+        with patch.object(pr_review, "pause", return_value=True) as pause:
+            self.run_stage(*["API Error: 529 Overloaded"] * 3, delays=pr_review.RETRY_DELAYS)
+        first, second = [call.args[0] for call in pause.call_args_list]
+        self.assertTrue(30 <= first <= 38 and 120 <= second <= 150, (first, second))
+
+    def test_interrupt_ends_the_wait(self):
+        self.addCleanup(setattr, processes, "_stopping", False)
+        timer = threading.Timer(1.5, processes.stop_all)
+        timer.start()
+        begin = time.monotonic()
+        code, tries, _ = self.run_stage("API Error: 529 Overloaded", delays=(60,))
+        self.assertEqual((code, tries), (1, 1))
+        self.assertLess(time.monotonic() - begin, 20)
+
+    def test_messages(self):
+        for message in ("API Error: 500 Internal server error", "exceeded retry limit, last status: 429 Too Many Requests",
+                        "Rate limit reached for the model. Please try again in 2s.", "stream disconnected before completion",
+                        "error connecting to api.github.com", "HTTP 502: Bad gateway", "Request timed out"):
+            with self.subTest(message):
+                self.assertTrue(pr_review.is_temporary(message))
+        for message in ("You've hit your session limit \u00b7 resets 3:45pm", "You've hit your usage limit. Try again later.",
+                        "429 insufficient_quota: you exceeded your current quota", "Credit balance is too low",
+                        "API Error: 400 prompt is too long", "HTTP 401: Bad credentials", "unknown model", ""):
+            with self.subTest(message):
+                self.assertFalse(pr_review.is_temporary(message))
+
+
+class RefreshHead(unittest.TestCase):
+    def check(self, *answers):
+        ws = pr_review.Workspace()
+        ws.pr, ws.head_sha = {"number": 1}, "abc"
+        with patch.object(pr_review, "run", side_effect=answers) as run, patch.object(pr_review, "pause", return_value=True):
+            pr_review.refresh_head(ws)
+        return ws.freshness, run.call_count
+
+    def test_temporary_failure_does_not_cost_the_review(self):
+        self.assertEqual(self.check(RuntimeError("HTTP 502: Bad gateway"), '{"headRefOid": "abc"}'), ("current", 2))
+
+    def test_permanent_and_lasting_failures_are_reported(self):
+        self.assertEqual(self.check(RuntimeError("HTTP 401: Bad credentials")), ("unavailable", 1))
+        self.assertEqual(self.check(*[RuntimeError("HTTP 502")] * 3), ("unavailable", 3))
+
+
 class FailureReason(TempDir):
     def test_cause_printed_as_the_answer_is_reported(self):
         pr_review.write(self.tmp / "runner" / "agent.sh", 'echo "Failed to authenticate. API Error: 401" > "$5"; exit 1\n')
@@ -248,7 +339,9 @@ class Pipeline(TempDir):
         env = {k: v for k, v in os.environ.items() if not k.startswith("PR_REVIEW_")}
         env.update(variables)
         env.pop("PYTHONUTF8", None)  # the user's console encoding, not the test runner's
-        result = subprocess.run([sys.executable, str(SKILL / "scripts" / "pr_review.py"), "--agent", "mock",
+        start = (f"import sys; sys.path.insert(0, {str(SKILL / 'scripts')!r}); import pr_review; "
+                 "pr_review.RETRY_DELAYS = (0,); sys.exit(pr_review.main())")  # the script, without the long waits
+        result = subprocess.run([sys.executable, "-c", start, "--agent", "mock",
                                  "--base", "main", "--workdir", str(self.tmp / "work"), *args],
                                 cwd=self.repo, env=env, capture_output=True, encoding="utf-8", timeout=120)
         self.assertEqual(result.returncode, expected, result.stderr)
@@ -267,6 +360,13 @@ class Pipeline(TempDir):
     def test_run_without_any_result_fails(self):
         work = self.review("--only", "code", expected=1, PR_REVIEW_MOCK_FAIL_STAGE="code")
         self.assertTrue((work / "status.txt").read_text(encoding="utf-8").splitlines()[-1].startswith("FAILED"))
+
+    def test_retry_is_recorded_and_can_be_turned_off(self):
+        overloaded = {"PR_REVIEW_MOCK_OVERLOADED_ONCE_STAGE": "code"}
+        final = json.loads((self.review(**overloaded) / "final.json").read_text(encoding="utf-8"))
+        self.assertEqual((final["complete"], final["retries"]), (True, {"code": 1}))
+        self.review("--retries", "0", expected=2, **overloaded)
+        self.review(expected=2, PR_REVIEW_RETRIES="0", **overloaded)
 
     def test_partial_review_is_incomplete_not_failed(self):
         self.review(expected=2, PR_REVIEW_MOCK_FAIL_STAGE="code")

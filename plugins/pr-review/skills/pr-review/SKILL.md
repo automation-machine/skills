@@ -1,7 +1,7 @@
 ---
 name: pr-review
 metadata:
-  version: "1.8.0"
+  version: "1.9.0"
   category: Coding
 description: Intent-aware review of a pull request or of local changes, with independent reviewers and a blinded judge, each in a fresh agent process. Checks intent, architecture, evidence and documentation alongside correctness, security and maintainability. Use when the user explicitly asks for /pr-review or $pr-review. With a PR number or URL it reviews that PR; without one it reviews the local working tree, including uncommitted changes, against the default branch.
 ---
@@ -50,7 +50,7 @@ nohup python3 "<skill-dir>/scripts/pr_review.py" <arguments> > "$log" 2>&1 &
 ```
 
 1. After a few seconds, read the log and find the line `WORKDIR <path>`. Lines starting with `[pr-review]` are progress and may come before it: a pull request is fetched first, so wait and read again while there is no error. If the command ended without a `WORKDIR` line, report the error in the log and stop.
-2. Every 30 to 60 seconds, read the last lines of `<path>/status.txt` and tell the user briefly which stage is running. Preparing snapshots and referenced repositories can take a few minutes before the first reviewer starts. The last line becomes `FINISHED`, `INCOMPLETE` or `FAILED`. `--prepare-only` ends with `PREPARED` and starts no agents.
+2. Every 30 to 60 seconds, read the last lines of `<path>/status.txt` and tell the user briefly which stage is running. A line with `temporary failure` means that the stage waits and tries again by itself; do not restart the review. Preparing snapshots and referenced repositories can take a few minutes before the first reviewer starts. The last line becomes `FINISHED`, `INCOMPLETE` or `FAILED`. `--prepare-only` ends with `PREPARED` and starts no agents.
 3. On `FINISHED` or `INCOMPLETE`, read `<path>/report.md`. Lead with incomplete status when present. On `FAILED`, report the reason and the log. If a `warning: could not delete snapshot` line comes before the last line, tell the user which directory is left.
 
 Repositories that the change's description, commits or documents name are added as context automatically, as temporary snapshots in the work directory: a checkout beside the reviewed repository is snapshotted at its remote default branch, fetched into the snapshot without changing the checkout, and a repository of the same GitHub owner that is not checked out is cloned shallow into the snapshot. Both are deleted after the run. The report's "Review context" lists what was used, and marks a source more restricted than the reviewed repository (for example a private one); point that out before the report is posted. A public reviewed repository reads only public sources automatically when GitHub can be asked; otherwise local checkouts are read, the report says their visibility is unknown, and you check quotes before posting. When the report still names a missing governing source, tell the user; it can be supplied as `--context-source NAME=/absolute/repository@REF`, with a store supplied under its store name. Do not guess its contents.

@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 
 from discovery import prepare_context, inventory, openspec_configs, text_file
-from processes import remove_tree, run_tree, stop_on_signals
+from processes import pause, remove_tree, run_tree, stop_on_signals
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 PROMPTS = SKILL_DIR / "prompts"
@@ -67,6 +67,19 @@ DISPOSITIONS = {  # order = report order
     "optional": "Optional: low impact",
     "noted": "Noted: unverified or pre-existing",
 }
+# Seconds before each new attempt after a temporary failure; the last value repeats. The CLIs already retry
+# quickly themselves, so a failure that reaches the pipeline needs a longer wait.
+RETRY_DELAYS = (30, 120)
+# Failures that waiting a few minutes does not fix, even when the message also mentions a limit or a status code.
+PERMANENT = re.compile(
+    r"(?:usage|session|weekly|monthly|spending|5-hour) limit|hit your (?:\w+ )?limit|limit\b.{0,40}\bresets?\b"
+    r"|quota|credit balance|billing|(?:error|status|http)\D{0,20}40[013]\b|authenticat|unauthorized|invalid api key"
+    r"|prompt is too long|context (?:window|length)", re.I)
+TEMPORARY = re.compile(
+    r"(?:error|status|http)\D{0,20}(?:408|429|5\d\d)\b|rate.?limit|too many requests|overloaded|at capacity"
+    r"|temporarily unavailable|service unavailable|bad gateway|internal server error|timed? ?out"
+    r"|connection (?:error|reset|refused|closed|aborted)|error connecting|network error|fetch failed|socket hang up"
+    r"|stream disconnected|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND", re.I)
 MAX_OPTIONAL = 5
 MAX_AUTO_SOURCES = 5
 # One time budget for all referenced-repository network steps, so slow remotes cannot stall
@@ -623,8 +636,17 @@ def add_context_sources(ws: Workspace, values: list[str], auto_text: tuple[str, 
 def refresh_head(ws: Workspace) -> None:
     if not ws.pr:
         return
+    def view() -> str:
+        for wait in (5, 15):  # a hiccup here must not cost a finished review
+            try:
+                return run(["gh", "pr", "view", str(ws.pr['number']), "--json", "headRefOid"], cwd=ws.repo)
+            except RuntimeError as exc:
+                if not is_temporary(str(exc)) or not pause(wait):
+                    raise
+        return run(["gh", "pr", "view", str(ws.pr['number']), "--json", "headRefOid"], cwd=ws.repo)
+
     try:
-        current = json.loads(run(["gh", "pr", "view", str(ws.pr['number']), "--json", "headRefOid"], cwd=ws.repo))
+        current = json.loads(view())
         ws.freshness = "current" if current['headRefOid'] == ws.head_sha else "changed"
         if ws.freshness == "changed":
             ws.incomplete.append("PR head changed during review; review the new head before posting.")
@@ -858,9 +880,11 @@ def prepare(ws: Workspace, args: argparse.Namespace) -> None:
 # --------------------------------------------------------------------------- running agents
 
 class Runner:
-    def __init__(self, ws: Workspace, timeout: int) -> None:
+    def __init__(self, ws: Workspace, timeout: int, retries: int = 2) -> None:
         self.ws = ws
         self.timeout = timeout
+        self.retries = retries
+        self.retried: dict[str, int] = {}  # stage -> new attempts after temporary failures
         self.events: list[str] = []
         self.stages: dict[str, str] = {}
 
@@ -894,7 +918,31 @@ class Runner:
         return write(self.ws.dir / "prompts" / f"{stage}.md", self.work_header() + body)
 
     def agent_sh(self, stage: str, mode: str, agent: str, cwd: Path, arg: str, out: Path) -> int | None:
-        """Run agent.sh; return its exit code, or None on timeout. Failures are recorded as events."""
+        """Run agent.sh, again after a temporary failure; return its exit code, or None on timeout.
+
+        Failures are recorded as events. A stage that used its whole --timeout is not repeated: it would
+        cost the same time and tokens again.
+        """
+        for attempt in range(self.retries + 1):
+            for old in (out, out.with_name(out.name + ".log")):
+                old.unlink(missing_ok=True)  # a failure must not be explained by an earlier attempt
+            code, reason, temporary = self.attempt(stage, mode, agent, cwd, arg, out)
+            if code in (0, 3):
+                return code
+            if not temporary or attempt == self.retries:
+                break
+            delay = RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)]
+            delay = round(delay * random.uniform(1, 1.25))  # parallel stages should not all return at once
+            self.status(f"{stage}: temporary failure ({reason}); retry {attempt + 1} of {self.retries} in {delay}s")
+            if not pause(delay):
+                break
+            self.retried[stage] = attempt + 1
+        tries = self.retried.get(stage, 0) + 1
+        self.status(f"{stage}: FAILED ({reason})" + (f" after {tries} attempts" if tries > 1 else ""))
+        return code
+
+    def attempt(self, stage: str, mode: str, agent: str, cwd: Path, arg: str, out: Path) -> tuple[int | None, str, bool]:
+        """One run of agent.sh: its exit code (None without one), why it failed, and whether that looks temporary."""
         try:
             if mode == "prompt":
                 arg = Path(arg).as_posix()
@@ -903,14 +951,15 @@ class Runner:
                               timeout=self.timeout,
                               env={**os.environ, "PR_REVIEW_STAGE": stage, "PR_REVIEW_PYTHON": sys.executable})
         except subprocess.TimeoutExpired:
-            self.status(f"{stage}: FAILED (timeout after {self.timeout}s)")
-            return None
+            return None, f"timeout after {self.timeout}s", False
         except OSError as error:
-            self.status(f"{stage}: FAILED ({error})")
-            return None
-        if result.returncode not in (0, 3):
-            self.status(f"{stage}: FAILED (exit {result.returncode}) {failure_reason(result.stderr, out)}")
-        return result.returncode
+            return None, str(error), False
+        if result.returncode in (0, 3):
+            return result.returncode, "", False
+        texts = [result.stderr or ""] + [p.read_text(encoding="utf-8", errors="replace")
+                                         for p in (out, out.with_name(out.name + ".log")) if p.is_file()]
+        return (result.returncode, f"exit {result.returncode}: {failure_reason(result.stderr, out)}",
+                is_temporary("\n".join(final_error(text) for text in texts)))
 
     def call(self, agent: str, stage: str, prompt_path: Path, key: str) -> dict | None:
         """Run one stage in a fresh process and return its JSON answer, or None."""
@@ -1074,15 +1123,32 @@ def valid_option(option) -> bool:
                                             for k in ('option', 'pros', 'cons'))
 
 
+ERROR_LINE = re.compile(r"^[^a-z]*(?:api )?(?:error|fatal|failed)\b", re.I)  # also after a timestamp or bracket
+
+
+def final_error(text: str) -> str:
+    """The line that says why a CLI stopped: the last error among the closing lines, else the last line.
+
+    Codex logs its whole run, so everything before the end may be reviewed code that mentions timeouts or quotas.
+    """
+    closing = [line.strip() for line in text.splitlines() if line.strip()][-5:]
+    return next((line for line in reversed(closing) if ERROR_LINE.match(line)), closing[-1] if closing else "")
+
+
+def is_temporary(message: str) -> bool:
+    """Whether a failure may go away by itself in a few minutes. An unknown failure is not repeated."""
+    return bool(TEMPORARY.search(message)) and not PERMANENT.search(message)
+
+
 def failure_reason(stderr: str, out: Path) -> str:
     """Why a CLI failed. Some print the cause, such as a rejected sign-in, as their answer and nothing on stderr."""
     if (stderr or "").strip():
         return redact(stderr.strip()[:300])
     for path in (out, out.with_name(out.name + ".log")):  # Codex writes its messages to the .log file
         if path.is_file():
-            text = path.read_text(encoding="utf-8", errors="replace").strip()
-            if text:
-                return redact(first_error_line(text) or text.splitlines()[-1][:200])
+            reason = final_error(path.read_text(encoding="utf-8", errors="replace"))
+            if reason:
+                return redact(reason[:200])
     return "without a message"
 
 
@@ -1502,7 +1568,7 @@ def synthesize(runner: Runner, args: argparse.Namespace, agents: dict[str, str],
         "stage_settings": getattr(args, "stage_settings", {}),
         "target": ws.title, "base": ws.base_ref, "base_sha": ws.base_sha, "head": ws.head_sha, "merge_base": ws.merge_base,
         "complete": not ws.incomplete, "incomplete_reasons": ws.incomplete, "limitations": gaps,
-        "stages": runner.stages,
+        "stages": runner.stages, "retries": runner.retried,
         "context_sources": ws.context_sources, "context_errors": ws.context_errors,
         "artifact_checks": ws.context.get('checks', []),
         "changed_files": ws.changed_files, "file_coverage": files,
@@ -1591,6 +1657,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--judge-batch", type=int, default=int(env("PR_REVIEW_JUDGE_BATCH", "6")), help="Findings per judge process. Default: 6.")
     p.add_argument("--description", help="A description file you wrote, for local changes. Treated as the author's claims.")
     p.add_argument("--timeout", type=int, default=int(env("PR_REVIEW_TIMEOUT", "1800")), help="Seconds per agent call. Default: 1800.")
+    p.add_argument("--retries", type=int, default=int(env("PR_REVIEW_RETRIES", "2")),
+                   help="New attempts for an agent call that fails temporarily, such as on a rate limit or a "
+                        "network error. 0 turns this off. Default: 2.")
     p.add_argument("--workdir", help="Where review workspaces are created. Default: $PR_REVIEW_WORKDIR or the temp directory.")
     p.add_argument("--keep-snapshots", action="store_true",
                    help="Keep the base/, before/ and head/ checkouts in the work directory after the run.")
@@ -1625,7 +1694,7 @@ def cli_versions(agents: set[str]) -> dict[str, str]:
 
 def review(ws: Workspace, args: argparse.Namespace) -> int:
     started = time.monotonic()
-    runner = Runner(ws, args.timeout)
+    runner = Runner(ws, args.timeout, max(0, args.retries))
     for w in ws.warnings:
         runner.status(f"warning: {w}")
 
