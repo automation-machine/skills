@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from git_ro import on_path
 from processes import run_tree
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
@@ -105,17 +106,8 @@ def load(name: str, bundled_only: bool = False, seen: tuple[str, ...] = ()) -> d
 # --------------------------------------------------------------------------- finding the program
 
 def find_program(command: str) -> str | None:
-    """A program on PATH. Never one in the current directory, which may hold reviewed files (Windows looks there first)."""
-    if os.path.isabs(command):
-        return shutil.which(command)
-    if re.search(r"[/\\]", command):
-        return None
-    for directory in os.environ.get("PATH", "").split(os.pathsep):
-        if os.path.isabs(directory):
-            found = shutil.which(os.path.join(directory, command))
-            if found:
-                return found
-    return None
+    """A program on PATH or at an absolute path; never one relative to the current directory."""
+    return on_path(command) if os.path.isabs(command) or not re.search(r"[/\\]", command) else None
 
 
 def program(command: str) -> list[str]:
@@ -139,8 +131,9 @@ def program(command: str) -> list[str]:
 
 
 def installed(name: str) -> bool:
+    spec = load(name)  # a mistake in the configuration is reported, rather than hidden by using another agent
     try:
-        program(_fill(load(name)["command"], {"python": sys.executable}))
+        program(_fill(spec["command"], {"python": sys.executable}))
         return True
     except AgentError:
         return False
@@ -261,15 +254,23 @@ def call(name: str, mode: str, workdir: Path, argument: str, out: Path, timeout:
          cwd: Path | None = None) -> tuple[int, str]:
     """Run an agent in a new process, with its answer in `out`. Returns the exit code and the error output."""
     cmd, env = command(name, mode, workdir, argument, out, stage)
-    # An agent that writes its answer to a file prints its progress, which goes to a log that survives a timeout.
+    # What is not the answer goes to a log: the progress of an agent that writes its answer to a file, the error output
+    # of others, and all that was printed before a timeout.
     to_file = mode != "review" and load(name).get("answer") == "file"
-    log = out.with_name(out.name + ".log") if to_file else None
-    result = run_tree(cmd, timeout=timeout, env=env, cwd=cwd or workdir, log=log)
+    log = out.with_name(out.name + ".log")
+    try:
+        result = run_tree(cmd, timeout=timeout, env=env, cwd=cwd or workdir, log=log if to_file else None)
+    except subprocess.TimeoutExpired as error:
+        if not to_file:
+            log.write_text(f"{error.output or ''}{error.stderr or ''}", encoding="utf-8")
+        raise
     if to_file:
         if not out.is_file() or not out.stat().st_size:
             out.write_bytes(log.read_bytes())
     else:
         out.write_text(result.stdout, encoding="utf-8")
+        if result.stderr:
+            log.write_text(result.stderr, encoding="utf-8")
     if result.returncode == 0 and not out.stat().st_size:
         return 1, result.stderr or f"{name} produced no output"
     return result.returncode, result.stderr

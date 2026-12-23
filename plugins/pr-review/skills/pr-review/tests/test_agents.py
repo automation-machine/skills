@@ -15,6 +15,7 @@ import check_agent  # noqa: E402
 import processes  # noqa: E402
 
 BUNDLED = ("claude", "codex", "copilot")
+CLAUDE_COMMANDS_WORK = agents._claude_commands_work  # the tests replace it, so that they do not depend on the machine
 
 
 class AgentTest(unittest.TestCase):
@@ -66,6 +67,15 @@ class Bundled(AgentTest):
                 self.assertFalse([arg for arg in args if arg.startswith("Bash(")])
             self.assertIn("cannot read Git history", agents.notes("claude")[0])
         self.assertEqual(agents.notes("claude"), [])
+
+    def test_commands_hide_the_token_only_with_a_working_sandbox(self):
+        check = CLAUDE_COMMANDS_WORK
+        for platform, missing, code, works in (("darwin", "bwrap", 1, True), ("linux", "", 0, True), ("linux", "bwrap", 0, False),
+                                               ("linux", "socat", 0, False), ("linux", "", 1, False)):
+            with self.subTest(platform=platform, missing=missing, code=code), patch.object(sys, "platform", platform), \
+                    patch.object(agents, "find_program", lambda name: None if name == missing else f"/bin/{name}"), \
+                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], code)):
+                self.assertEqual(check(), works)
 
     def test_codex_is_read_only(self):
         for args in (self.command("codex")[0], self.command("codex", "review", argument="abc123")[0]):
@@ -143,6 +153,11 @@ class Own(AgentTest):
             with self.subTest(name), self.assertRaisesRegex(agents.AgentError, "not a valid agent name"):
                 agents.load(name)
 
+    def test_a_mistake_does_not_silently_select_another_agent(self):
+        self.configure("claude", "{")
+        with self.assertRaisesRegex(agents.AgentError, "claude.json"):
+            agents.installed("claude")
+
     def test_agents_are_never_read_relative_to_the_reviewed_repository(self):
         with patch.dict(os.environ, PR_REVIEW_AGENTS_DIR="agents"), self.assertRaisesRegex(agents.AgentError, "absolute"):
             agents.load("claude")
@@ -170,6 +185,7 @@ class Programs(unittest.TestCase):
         self.assertIsNone(agents.find_program("./tool"))
         with patch.dict(os.environ, PATH=os.pathsep.join([".", str(self.plant("bin").parent)])):
             self.assertEqual(Path(agents.find_program("tool")).parent, self.tmp / "bin")
+        self.assertEqual(Path(agents.find_program(str(self.tmp / "bin" / "tool"))).parent, self.tmp / "bin")
 
     @unittest.skipUnless(os.name == "nt", "Windows batch files")
     def test_npm_batch_files_are_not_run_by_cmd(self):

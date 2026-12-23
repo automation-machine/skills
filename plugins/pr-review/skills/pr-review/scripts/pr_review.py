@@ -1096,7 +1096,8 @@ def code_stage(runner: Runner, agent: str, choice: str) -> dict | None:
     native = clis.load(agent).get("code_review") or {}
     if choice == "builtin" and not native:
         ws.warnings.append(f"{agent} has no code reviewer of its own; used the pipeline's.")
-    if choice == "own" or choice == "auto" and not native.get("default"):
+    # Replaced permission arguments may leave out what the agent's own reviewer needs.
+    if choice == "own" or choice == "auto" and (not native.get("default") or clis.variable(agent, "ARGS")):
         native = {}
     if "run" in native:
         data = review_command(runner, agent, native["label"])
@@ -1534,9 +1535,9 @@ def file_coverage(changed: list[str], data: dict) -> dict:
 
 def code_span(text: str) -> str:
     """Markdown code that the text cannot break out of; the PR author chooses the file names."""
+    text = " ".join(text.splitlines())
     if "`" not in text:
         return f"`{text}`"
-    text = " ".join(text.split())
     fence = "`" * (max(map(len, re.findall("`+", text))) + 1)
     return f"{fence} {text} {fence}"
 
@@ -1972,6 +1973,10 @@ def review(ws: Workspace, args: argparse.Namespace) -> int:
 def check_agents(args: argparse.Namespace) -> None:
     """Report a wrong or missing agent now, not after minutes of preparation and review."""
     args.agent = resolve_agent(args.agent)
+    if args.only == "intent":  # an agent that is not used need not be there
+        args.code_agent = None
+    elif args.only == "code":
+        args.intent_agent = None
     for name in {args.agent, args.intent_agent, args.code_agent, args.judge_agent} - {None}:
         resolve_agent(name)
         clis.tuning(clis.load(name), "review")

@@ -6,7 +6,7 @@ An intent reviewer and a code reviewer run independently in fresh processes. A b
 
 ## What code review checks
 
-The code reviewer assesses correctness, security and maintainability. Alongside bugs and regressions, it checks whether the change makes affected artifacts harder to understand, change, diagnose or test. The [maintainability rubric](reference/maintainability.md) defines six concrete checks and the required evidence, with supporting guidance from Google and Martin Fowler.
+The code reviewer assesses correctness, security and maintainability. Alongside bugs and regressions, it checks whether the change makes affected artifacts harder to understand, change, diagnose or test. The [maintainability rubric](reference/maintainability.md) defines six concrete checks and the required evidence.
 
 A `maintainability` finding must connect an introduced or worsened structure to a maintenance task grounded in current needs, demonstrate its cost and suggest a proportionate improvement. Code smells and metrics alone are insufficient. Maintenance cost alone is low impact (optional) or medium impact (should fix when confirmed and introduced); behavioral defects and accepted-rule violations retain their existing types and impact criteria. The judge independently challenges the maintenance scenario and cost. Coverage records the scenarios assessed under the applicable artifact checks.
 
@@ -176,7 +176,7 @@ The revision resolves to a commit and is copied under `sources/`; `final.json` r
 
 **Generated files are left out.** Lockfiles (such as `package-lock.json`, `uv.lock` and `go.sum`) and files that the target branch marks `linguist-generated` in `.gitattributes` are not reviewed. The report names up to ten of each kind, `final.json` lists them all under `generated_files`, and reviewers can still look at them in `meta/diff-generated.patch`. Only the target branch's `.gitattributes` counts, so a pull request cannot exempt its own files. Other files that look generated, such as `*.min.js`, are reviewed unless they are marked, because they can contain code that runs. A lockfile decides which dependencies get installed, so leaving one out is a limitation: an approval then says "Limitations apply". Mark it `linguist-generated` in the target branch to accept that without the limitation, or `-linguist-generated` to keep it in the review, or pass `--include-generated` to review everything. A change of generated files alone is reviewed as usual.
 
-**A large diff is divided.** One code reviewer reads up to about 150,000 characters of diff (roughly 3,500 lines) or 40 files. A larger change is divided between several code reviewers, in path order so that neighbouring files stay together, with at most four running at once. Each one has the whole change in `head/`, accounts for its own files, and is told to check what crosses into other parts. The findings are then judged together. The intent reviewer always reviews the whole change. `--code-review builtin` is not divided.
+**A large diff is divided.** One code reviewer reads up to about 150,000 characters of diff (roughly 3,500 lines) or 40 files. A larger change is divided between several code reviewers, in path order so that neighbouring files stay together, with at most four running at once. Each one has the whole change in `head/`, accounts for its own files, and is told to check what crosses into other parts. The findings are then judged together. The intent reviewer always reviews the whole change. Codex's built-in review (`--code-review builtin`) is not divided.
 
 **Limits.** Each part uses the tokens of a full code review. `--max-parts` (default 8, or `PR_REVIEW_MAX_PARTS`) caps the number; 1 turns dividing off. When the cap makes the parts larger than recommended, or one file alone is that large, the report lists it as a limitation. Problems that span parts are easier to miss, so a smaller pull request still gets a better review. `--prepare-only` shows the plan in `meta/preparation.json` without using tokens.
 
@@ -237,6 +237,7 @@ Every agent does intent review, judging and rebuttal with the pipeline's own pro
 | Copilot | the pipeline's prompt | the pipeline's prompt | the pipeline's prompt |
 
 - **`/code-review`** runs inside the isolated code review stage. The stage gives it the prepared diff, converts its findings and accounts for the files that were read. A [large change](#large-changes) is divided as usual, with one `/code-review` per part.
+- `/code-review` is the default for Claude because it held up in a trial in December 2026, on four earlier changes to this skill with 12 known defects. It and the pipeline's prompt each found 10, and `/code-review` reported more additional problems that the judge confirmed. The trial is small, and `/code-review` does not apply the maintainability rubric; use `own` when you need that.
 - **`codex exec review`** reviews the whole change, and a second call converts its text.
 - **When an agent's own reviewer gives no result**, the pipeline's prompt takes over, and "Review context" says so. `final.json` records what was used under `code_review`.
 - The judge checks the findings in the same way, whoever wrote them.
@@ -247,7 +248,7 @@ An agent call that fails temporarily (a rate limit, an overloaded service, a net
 
 Use `--intent-agent`, `--code-agent`, `--judge-agent`, `--only`, `--parallel`, `--external`, `--rounds`, `--judge-batch`, `--retries`, `--max-parts`, `--include-generated` and `--timeout` to select stages and bounds. A different judge model is an experiment to measure, not a guarantee of independence.
 
-Environment defaults: `PR_REVIEW_AGENT`, `PR_REVIEW_CODE_REVIEW`, `PR_REVIEW_TIMEOUT`, `PR_REVIEW_RETRIES`, `PR_REVIEW_JUDGE_BATCH`, `PR_REVIEW_WORKDIR`. Model overrides: `PR_REVIEW_CLAUDE_MODEL`, `PR_REVIEW_CODEX_MODEL`, `PR_REVIEW_COPILOT_MODEL`. Effort overrides: `PR_REVIEW_CLAUDE_EFFORT`, `PR_REVIEW_CODEX_EFFORT`, `PR_REVIEW_COPILOT_EFFORT` (a lowercase level the CLI accepts, such as `medium`; passed as `--effort`, `model_reasoning_effort` and `--reasoning-effort`). Codex stages ignore user config, so set its model and effort here rather than in `~/.codex/config.toml`. `final.json` records each CLI's model and effort. `PR_REVIEW_<CLI>_ARGS` replaces that CLI's permission arguments entirely but keeps the model and effort overrides; use only for a deliberately controlled adapter configuration. Arguments may contain sensitive settings and are not recorded.
+Environment defaults: `PR_REVIEW_AGENT`, `PR_REVIEW_CODE_REVIEW`, `PR_REVIEW_TIMEOUT`, `PR_REVIEW_RETRIES`, `PR_REVIEW_JUDGE_BATCH`, `PR_REVIEW_WORKDIR`. Model overrides: `PR_REVIEW_CLAUDE_MODEL`, `PR_REVIEW_CODEX_MODEL`, `PR_REVIEW_COPILOT_MODEL`. Effort overrides: `PR_REVIEW_CLAUDE_EFFORT`, `PR_REVIEW_CODEX_EFFORT`, `PR_REVIEW_COPILOT_EFFORT` (a lowercase level the CLI accepts, such as `medium`; passed as `--effort`, `model_reasoning_effort` and `--reasoning-effort`). Codex stages ignore user config, so set its model and effort here rather than in `~/.codex/config.toml`. `final.json` records each CLI's model and effort. `PR_REVIEW_<CLI>_ARGS` replaces that CLI's permission arguments entirely but keeps the model and effort overrides; use only for a deliberately controlled adapter configuration. `--code-review auto` then uses the pipeline's prompt, because the agent's own reviewer may need permissions that yours leave out. Arguments may contain sensitive settings and are not recorded.
 
 How strictly an agent is kept to reading depends on its CLI:
 
@@ -285,11 +286,12 @@ A new one says how to start the CLI:
 |---|---|
 | `command` | The program, found on `PATH` or given as an absolute path. It is started without a shell |
 | `run` | Its arguments. `{instruction}` is one sentence that says which file to read and follow; `{prompt_file}` is the path of that file and `{prompt}` its text |
-| `permissions` | Arguments that take the place of `{permissions}`. `{workdir}` is the work directory and `{git}` the git wrapper. `windows_permissions` are added on Windows. `stage_permissions` are added except when `code_review` is a skill |
+| `permissions` | Arguments that take the place of `{permissions}`. `{workdir}` is the work directory and `{git}` the git wrapper. `windows_permissions` are added on Windows. `stage_permissions` are added in every stage except one that runs the `code_review` skill, which gets the `permissions` of `code_review` |
 | `model`, `effort` | Arguments that take the place of `{options}` when a model or effort is chosen, with `{model}` and `{effort}` |
 | `default_model`, `default_effort` | Used when nothing else is chosen |
 | `answer` | `stdout` (default), or `file` when the CLI writes its answer to `{answer_file}` |
 | `env` | Environment variables. `keep_github_token: true` lets the agent see `GH_TOKEN` and `GITHUB_TOKEN` |
+| `linux_sandbox` | `claude`: on Linux, leave out Bash when `bubblewrap` and `socat` do not work (see [Isolation of Claude](#isolation-of-claude)). Only for agents that extend or replace `claude` |
 | `git` | `script` when permission rules can name only one program (needs a POSIX shell); otherwise leave it out |
 | `code_review` | The agent's own reviewer: a `label` for the report, and either `skill` with `arguments` (a skill the agent can start by itself, plus the `permissions` it needs) or `run` (a command that reviews against the commit `{base}`). `default: true` makes `auto` use it |
 | `extends` | Another agent whose fields apply where this one has none. A file named like a bundled agent replaces it, and may extend it |

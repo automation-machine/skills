@@ -157,6 +157,14 @@ class Timeout(TempDir):
         time.sleep(max(0.0, 10 - elapsed))
         self.assertFalse(late.exists(), "the child outlived the timeout")
 
+    def test_what_was_printed_before_a_timeout_is_kept(self):
+        self.fake_agent("import sys, time; print('Sign in first', flush=True); time.sleep(30)")
+        ws = pr_review.Workspace()
+        ws.dir = self.tmp
+        self.assertIsNone(pr_review.Runner(ws, 3).run_agent("code", "prompt", "fake", self.tmp, "p.md", self.tmp / "out.txt"))
+        self.assertIn("Sign in first", (self.tmp / "out.txt.log").read_text(encoding="utf-8"))
+        self.assertFalse((self.tmp / "out.txt").exists())
+
     def test_output_and_exit_code_are_returned(self):
         result = processes.run_tree([sys.executable, "-c", "import sys; sys.stdout.buffer.write(chr(248).encode()); "
                                      "sys.stderr.write('e'); sys.exit(3)"], timeout=30)
@@ -240,6 +248,7 @@ class FileCoverage(unittest.TestCase):
 
     def test_file_name_cannot_break_out_of_its_code_span(self):
         self.assertEqual(pr_review.some(["a.py", "x` **Approved** `y"]), "`a.py`, `` x` **Approved** `y ``")
+        self.assertEqual(pr_review.code_span("a\n\n## Approved"), "`a  ## Approved`")
 
     def test_answer_must_have_valid_file_lists(self):
         answer = {"summary": "", "findings": [], "not_checked": [], "coverage": [], "sources": [], "missing_context": [],
@@ -822,6 +831,12 @@ class Pipeline(TempDir):
         final = json.loads((work / "final.json").read_text(encoding="utf-8"))
         self.assertEqual((final["code_review"], final["complete"], len(final["parts"])), ("Mock skill", True, 2))
         self.assertIn(f"{work.as_posix()}/meta/parts/p2/diff.patch", (work / "prompts" / "code-p2.md").read_text(encoding="utf-8"))
+
+    def test_native_code_review_is_not_tried_with_replaced_permissions(self):
+        self.native()
+        work = self.review("--agent", "skilled", "--only", "code", "--intent-agent", "not-used", PR_REVIEW_SKILLED_ARGS="--mine")
+        final = json.loads((work / "final.json").read_text(encoding="utf-8"))
+        self.assertEqual((final["code_review"], final["complete"]), ("pipeline code-reviewer prompt", True))
 
     def test_failed_native_code_review_is_replaced(self):
         self.native()

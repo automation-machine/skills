@@ -93,14 +93,23 @@ def check(command: str, args: list[str]) -> None:
                 refuse(f"name paths relative to the snapshot and inside it, not '{arg}'")
 
 
+def on_path(command: str) -> str | None:
+    """A program on PATH. Never one in the current directory, which may hold reviewed files (Windows looks there first)."""
+    endings = [""]
+    if os.name == "nt":  # before Python 3.12, shutil.which adds no ending to a name with a directory
+        known = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").lower().split(";") if e]
+        endings = [""] if os.path.splitext(command)[1].lower() in known else known
+    for directory in [""] if os.path.isabs(command) else os.environ.get("PATH", "").split(os.pathsep):
+        if os.path.isabs(directory or command):
+            for ending in endings:
+                found = shutil.which(os.path.join(directory, command + ending))
+                if found:
+                    return found
+    return None
+
+
 def find_git() -> str:
-    """Git from PATH. Windows would otherwise try the current directory first, which may hold the PR's files."""
-    for directory in os.environ.get("PATH", "").split(os.pathsep):
-        if os.path.isabs(directory):
-            found = shutil.which(os.path.join(directory, "git"))
-            if found:
-                return found
-    refuse("git is not on PATH")
+    return on_path("git") or refuse("git is not on PATH")
 
 
 def main(args: list[str]) -> int:

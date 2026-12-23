@@ -110,9 +110,11 @@ def _run(cmd, timeout, env, cwd, log) -> subprocess.CompletedProcess:
     try:
         try:
             out, err = tree.process.communicate(timeout=timeout)
-        except BaseException:
+        except BaseException as error:
             tree.kill()
-            tree.process.communicate()
+            out, err = tree.process.communicate()
+            if isinstance(error, subprocess.TimeoutExpired):
+                error.output, error.stderr = out, err  # as text; what was printed may tell why it took so long
             raise
         return subprocess.CompletedProcess(cmd, tree.process.returncode, out or "", err or "")
     finally:

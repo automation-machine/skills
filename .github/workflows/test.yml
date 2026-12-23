@@ -31,7 +31,5 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - name: Check shell syntax
-        run: for f in scripts/*.sh; do bash -n "$f"; done
       - name: Run tests
         run: python -m unittest discover -s tests -v

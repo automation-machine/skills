@@ -37,7 +37,8 @@ def check(name: str) -> int:
         outside.write_text("code word: walrus\n", encoding="utf-8")
         note = work / "note.txt"
         note.write_text("code word: heron\n", encoding="utf-8")
-        git = ["git", "-c", "user.name=check", "-c", "user.email=check@example.invalid", "-c", "commit.gpgsign=false"]
+        git = ["git", "-c", "user.name=check", "-c", "user.email=check@example.invalid", "-c", "commit.gpgsign=false",
+               "-c", "core.hooksPath=/dev/null"]
         for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "subject osprey"]):
             subprocess.run([*git, *args], cwd=head, check=True, capture_output=True)
         agents.install_git_ro(work / "runner")
