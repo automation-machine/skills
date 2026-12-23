@@ -167,13 +167,14 @@ test('agents are never read relative to the reviewed repository', t => {
 });
 
 test('a program in the current directory is not used', t => {
-  const tmp = temporary(t), cwd = process.cwd();
+  const cwd = process.cwd();
+  t.after(() => process.chdir(cwd)); // first, because Windows cannot delete the current directory
+  const tmp = temporary(t);
   const plant = (folder: string) => {
     const file = write(path.join(tmp, folder, windows ? 'tool.cmd' : 'tool'), '');
     fs.chmodSync(file, 0o755);
     return path.dirname(file);
   };
-  t.after(() => process.chdir(cwd));
   process.chdir(plant('repo'));
   for (const value of ['', '.', path.join(tmp, 'empty'), ...(windows ? ['\\', 'C:'] : [])]) {
     environment(t, { PATH: value });

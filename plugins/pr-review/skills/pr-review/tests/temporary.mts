@@ -1,4 +1,5 @@
 // A temporary directory per test, without the user's own agents and settings.
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,7 +11,7 @@ export function temporary(t: TestContext): string {
   const folder = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pr-review test-')));
   environment(t, Object.fromEntries(Object.keys(process.env).filter(k => k.startsWith('PR_REVIEW_')).map(k => [k, undefined])));
   environment(t, { PR_REVIEW_AGENTS_DIR: path.join(folder, 'agents') });
-  t.after(() => removeTree(folder));
+  t.after(() => assert.ok(removeTree(folder), `${folder} could not be deleted`));
   return folder;
 }
 
