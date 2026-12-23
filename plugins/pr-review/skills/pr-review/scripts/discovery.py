@@ -6,7 +6,7 @@ import os
 import re
 import subprocess
 from pathlib import Path, PurePosixPath
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote
 
 TEXT = {'.md', '.mdx', '.rst', '.adoc', '.txt'}
 ENTRY = {'agents.md', 'claude.md', 'readme.md', 'readme.rst', 'contributing.md',
@@ -220,8 +220,9 @@ def discover(root: Path, files: list[str], changed: list[str], claims: str = '')
                 target = unquote(target.split('#', 1)[0])
                 if not target:
                     continue
-                if urlparse(target).scheme:
-                    if urlparse(target).scheme in {'http', 'https'}:
+                scheme = re.match(r'([a-z][a-z0-9+.-]*):', target, re.I)  # urlparse fails on a malformed address
+                if scheme:
+                    if scheme[1].lower() in {'http', 'https'}:
                         external.append({'from': f, 'url': target})
                     continue
                 rel = (root / target.lstrip('/')) if target.startswith('/') else (root / f).parent / target
