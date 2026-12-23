@@ -17,6 +17,7 @@ from unittest.mock import patch
 SKILL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL / "scripts"))
 import agents  # noqa: E402
+import discovery  # noqa: E402
 import pr_review  # noqa: E402
 import processes  # noqa: E402
 import scope  # noqa: E402
@@ -116,9 +117,9 @@ class Deduplicate(unittest.TestCase):
 
     def test_a_decision_names_what_was_collapsed_into_it(self):
         decision = finding("a", "high", stage="intent", needs_decision=True, source={}, same_problem=1)
-        pr_review.deduplicate([decision, finding("b", "medium", needs_decision=True, file="b.py", claim="Second\nview.",
-                                                 same_problem=1)])
-        self.assertIn("Also reported as: `b.py:1-3`: Second view.", pr_review.render_finding(decision))
+        pr_review.deduplicate([decision, finding("b", "medium", needs_decision=True, file="b`x`.py", claim="Second\nview.",
+                                                 origin="pre-existing", same_problem=1)])
+        self.assertIn("Also reported as: `` b`x`.py:1-3 `` (pre-existing): Second view.", pr_review.render_finding(decision))
 
     def test_group_format(self):
         def errors(*groups):
@@ -421,6 +422,11 @@ class FailureReason(TempDir):
         out = pr_review.write(self.tmp / "out.txt", "Failed to authenticate. API Error: 401 Invalid bearer token\n")
         self.assertIn("401", pr_review.failure_reason("Warning: no input received, proceeding without it.", out))
 
+    def test_a_long_message_is_cut_after_passwords_are_removed(self):
+        for length in range(240, 300):
+            message = "Error: " + "x" * length + " https://user:secret@host/x"
+            self.assertNotIn("sec", pr_review.failure_reason(message, self.tmp / "out.txt"))
+
     def test_stderr_codex_log_and_silence(self):
         out = self.tmp / "out.txt"
         self.assertEqual(pr_review.failure_reason("", out), "without a message")
@@ -625,6 +631,21 @@ class Pipeline(TempDir):
                 with self.subTest("the command in the prompt works as typed", shell=name, form=form):
                     out = subprocess.run([*shell, f"{form} -C head log --format=%s -1"], capture_output=True, text=True)
                     self.assertEqual((out.stdout.strip(), out.returncode), ("change", 0), out.stderr)
+        with self.subTest("showing a signature runs no program"):
+            head = work / "head"
+            commit = subprocess.run(["git", "cat-file", "commit", "HEAD"], cwd=head, capture_output=True, text=True).stdout
+            signed = commit.replace("\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n iQ==\n -----END PGP SIGNATURE-----\n\n", 1)
+            sha = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=head, input=signed.encode(),
+                                 capture_output=True, check=True).stdout.decode().strip()
+            program = pr_review.write(self.tmp / "gpg", f"#!/bin/sh\ntouch '{(self.tmp / 'ran').as_posix()}'\n")
+            os.chmod(program, 0o755)
+            subprocess.run(["git", "config", "gpg.program", program.as_posix()], cwd=head, check=True)
+            subprocess.run(["git", "log", "-1", "--format=%G?", sha], cwd=head, capture_output=True)
+            self.assertTrue((self.tmp / "ran").exists(), "git did not run the program, so this test proves nothing")
+            (self.tmp / "ran").unlink()
+            out = subprocess.run([*git_ro, "-C", "head", "log", "-1", "--format=%G? %s", sha], capture_output=True, text=True)
+            self.assertEqual((out.returncode, out.stdout.strip()[-6:]), (0, "change"), out.stderr)
+            self.assertFalse((self.tmp / "ran").exists())
         with self.subTest("a git planted in the current directory is not run"):
             for planted in ("git", "git.exe", "git.cmd"):
                 (work / "head" / planted).write_text("@echo planted\n", encoding="utf-8")
@@ -709,6 +730,29 @@ class Pipeline(TempDir):
         self.assertEqual(info["unread_documents"], ["CLAUDE.md"])
         self.assertIn("Not read automatically (symlink or oversized): CLAUDE.md", info["limitations"])
 
+    def test_untracked_files_are_reviewed_even_if_the_snapshot_would_ignore_them(self):
+        # A linked .gitignore is a text file in the snapshot, and its target path then reads as a pattern.
+        (self.repo / "[x].log").write_text("untracked\n", encoding="utf-8")
+        with patch.object(Path, "is_symlink", lambda path: path.name == ".gitignore" and path.parent == self.repo), \
+                patch.object(os, "readlink", lambda path: "*.log"):
+            (self.repo / ".gitignore").write_text("", encoding="utf-8")
+            ws = pr_review.Workspace()
+            ws.repo, ws.dir, ws.head_sha = self.repo, self.tmp / "ws", "x" * 40
+            subprocess.run(["git", "clone", "-q", str(self.repo), str(ws.dir / "head")], check=True, capture_output=True)
+            pr_review.snapshot_uncommitted(ws)
+        tree = subprocess.run(["git", "ls-tree", "HEAD"], cwd=ws.dir / "head", capture_output=True, text=True).stdout
+        self.assertIn("[x].log", tree)
+        self.assertRegex(tree, r"120000 blob \w+\t\.gitignore")
+
+    def test_linked_openspec_configuration_is_read(self):
+        self.git("checkout", "-q", "main")
+        self.commit({"shared/store.yaml": "store: central\n"})
+        self.commit_link("openspec/config.yaml", "../shared/store.yaml")
+        files = discovery.inventory(self.repo)
+        with patch.object(discovery, "text_file", lambda root, name: subprocess.run(  # as in a snapshot, where links are text
+                ["git", "show", f"HEAD:{name}"], cwd=root, capture_output=True, text=True).stdout):
+            self.assertEqual([c["store"] for c in discovery.openspec_configs(self.repo, files)], ["central"])
+
     def test_links_in_other_repositories_stay_text(self):
         self.git("checkout", "-q", "main")
         self.commit_link("link", "../secret.txt")
@@ -763,7 +807,7 @@ class Pipeline(TempDir):
     def test_native_code_review_is_used_and_can_be_turned_off(self):
         self.native()
         for option, mode, prompt in (("auto", "Mock skill", "`mock-review` skill"),
-                                     ("own", "pipeline code-reviewer prompt", "## Maintainability")):
+                                     ("own", "pipeline code-reviewer prompt", "Apply `reference/maintainability.md`")):
             with self.subTest(option):
                 work = self.review("--agent", "skilled", "--only", "code", "--code-review", option)
                 final = json.loads((work / "final.json").read_text(encoding="utf-8"))

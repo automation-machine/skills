@@ -38,16 +38,18 @@ def openspec_configs(root: Path, files: list[str]) -> list[dict]:
     """
     known = set(files)
     result = []
-    for f in files:
+    configs = [f for f in files if PurePosixPath(f).parent.name == 'openspec'
+               and PurePosixPath(f).name in ('config.yaml', 'config.yml')]
+    links = linked_documents(root, configs) if configs else {}
+    for f in configs:
         p = PurePosixPath(f)
-        if p.parent.name != 'openspec' or p.name not in ('config.yaml', 'config.yml'):
-            continue
         if p.name == 'config.yml' and str(p.with_name('config.yaml')) in known:
             continue
         prefix = str(p.parent) + '/'
         planning = any(x.startswith(prefix + d + '/') and prefix + d + '/.openspec-store/store.yaml' not in known
                        for x in files for d in ('specs', 'changes'))
-        text = text_file(root, f)
+        target = links.get(f, f)
+        text = text_file(root, target) if target in known else ''
         store = re.search(r"^store:[ \t]*['\"]?([\w.-]+)", text, re.M)
         result.append({'config': f, 'store': store[1] if store else None, 'planning_dirs': planning,
                        'store_applies': bool(store) and not planning, 'references': openspec_references(text)})

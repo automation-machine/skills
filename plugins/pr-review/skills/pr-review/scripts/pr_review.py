@@ -744,7 +744,7 @@ def snapshot_uncommitted(ws: Workspace) -> None:
                              + applied.stderr.decode(errors="replace") + "\nUse --committed-only to review commits only.")
     untracked = subprocess.run(["git", "ls-files", "--others", "--exclude-standard", "-z"],
                                cwd=ws.repo, capture_output=True).stdout.decode().split("\0")
-    links = []
+    links, copied = [], []
     for rel in filter(None, untracked):
         src, dst = ws.repo / rel, head / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -753,11 +753,17 @@ def snapshot_uncommitted(ws: Workspace) -> None:
             links.append(rel)
         elif src.is_file():
             shutil.copy2(src, dst)
-    git(head, "add", "-A")
+            copied.append(rel)
+    if copied:
+        # By name, also when head/ would ignore them: the user's repository has decided that they are not ignored.
+        added = subprocess.run(["git", "--literal-pathspecs", "add", "--force", "--pathspec-from-file=-", "--pathspec-file-nul"],
+                               cwd=head, input="\0".join(copied).encode(), capture_output=True)
+        if added.returncode != 0:
+            raise SystemExit("Could not add untracked files to the review snapshot:\n" + added.stderr.decode(errors="replace"))
     # head/ holds links as text; record the untracked ones as links ("apply --index" did so for the others).
     for rel in links:
         blob = git(head, "hash-object", "-w", "--no-filters", "--", rel).strip()
-        git(head, "update-index", "--cacheinfo", f"120000,{blob},{rel}")
+        git(head, "update-index", "--add", "--cacheinfo", f"120000,{blob},{rel}")
     if not git(head, "status", "--porcelain").strip():
         ws.snapshot = False
         return
@@ -1276,14 +1282,14 @@ def failure_reason(stderr: str, out: Path) -> str:
     lines = [line for line in lines if line]
     # A line that names an error, before a mere warning.
     named = [line for line in lines if ERROR_LINE.match(line) or PERMANENT.search(line) or TEMPORARY.search(line)]
-    return redact((named or lines or ["without a message"])[0][:300])
+    return redact((named or lines or ["without a message"])[0])[:300]  # cut last: half a URL would keep its password
 
 
 def first_error_line(text: str) -> str:
     """The first line of a non-answer that looks like an error, so the status shows the actual cause."""
     line = next((l.strip() for l in text.splitlines() if re.search(
         r'\berror\b|denied|not permitted|read-only|\bblocked\b|execution policy', l, re.I)), '')
-    return line[:200]
+    return redact(line)[:200]
 
 
 def validate_result(data: dict | None, key: str, stage: str) -> str | None:
@@ -1466,7 +1472,9 @@ def deduplicate(findings: list[dict]) -> list[dict]:
         if same:
             same += s
             same[0].setdefault("also_reported_as", []).append(
-                {"uid": f["uid"], "location": location(f), "claim": f.get("claim")})
+                {"uid": f["uid"], "location": location(f), "claim": f.get("claim"),
+                 "note": "".join(f" ({label})" for label, applies in (("unverified", f["status"] != "confirmed"),
+                                                                      ("pre-existing", f["origin"] == "pre-existing")) if applies)})
         else:
             kept.append(s)
     for f, *covered in kept:
@@ -1528,6 +1536,7 @@ def code_span(text: str) -> str:
     """Markdown code that the text cannot break out of; the PR author chooses the file names."""
     if "`" not in text:
         return f"`{text}`"
+    text = " ".join(text.split())
     fence = "`" * (max(map(len, re.findall("`+", text))) + 1)
     return f"{fence} {text} {fence}"
 
@@ -1545,7 +1554,7 @@ def location(f: dict) -> str:
 
 def also_reported(f: dict) -> list[str]:
     """What was collapsed into this finding on an agent's word, so that the author can see it."""
-    lines = [f"Also reported as: `{other['location']}`: {' '.join(str(other['claim'] or '').split())}"
+    lines = [f"Also reported as: {code_span(other['location'])}{other['note']}: {' '.join(str(other['claim'] or '').split())}"
              for other in f.get("also_reported_as", [])]
     return [part for line in lines for part in (line, '')]
 
@@ -1567,7 +1576,7 @@ def render_decision(f: dict, labels: list[str]) -> str:
     options = [o for o in options if str(o.get('option') or '').strip()]
     recommended = decision.get('recommended')
     reason = str(decision.get('reason') or '').strip()
-    lines = [f"### Decide: {question}", '', f"`{location(f)}` ({', '.join(labels)})", '']
+    lines = [f"### Decide: {question}", '', f"{code_span(location(f))} ({', '.join(labels)})", '']
     if claim and claim != question:
         lines += [claim, '']
     if options:
@@ -1596,7 +1605,7 @@ def render_finding(f: dict) -> str:
     if f.get('disposition') == 'decision-needed':
         return render_decision(f, labels + [f['type'].replace('-', ' ')])
     claim = str(f.get('claim', '')).strip()
-    lines = [f"### [{', '.join(labels)}] `{location(f)}`: {claim}", '']
+    lines = [f"### [{', '.join(labels)}] {code_span(location(f))}: {claim}", '']
     # Keep actionable evidence intact; remove repeated fields rather than truncate prose.
     seen = {claim}
     for field in ('evidence', 'resolution'):

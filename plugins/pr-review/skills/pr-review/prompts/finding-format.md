@@ -1,4 +1,4 @@
-**Findings.** Each entry in `findings` is an object with these fields:
+**Findings.** Each one is an object with these fields:
 
 ```json
 {
@@ -11,39 +11,34 @@
   "line_start": 42,
   "line_end": 48,
   "claim": "One sentence: what is wrong.",
-  "evidence": "The concrete scenario, clause or verification that supports the claim.",
+  "evidence": "What triggers it and what happens, or the clause it breaks.",
   "source": {"path": "governing document or null", "section": "section or null",
              "kind": "normative | descriptive | premise | none", "status": "accepted | proposed | superseded | unknown | none"},
   "needs_decision": false,
-  "resolution": "Suggested fix.",
+  "resolution": "What to change.",
   "decision": null
 }
 ```
 
-When `needs_decision` is true or `type` is `question`, `doc-conflict` or `broken-premise`, a human must choose, and `decision` says what to choose:
+- `type`, `impact` and `origin` are exactly one of the listed values, as the protocol defines them.
+- Lines are those in `head/`.
+- Write `claim`, `evidence` and `resolution` for the author of the change: concise, enough to act on, and without repeating each other.
+
+`decision` is needed when `needs_decision` is true or `type` is `question`, `doc-conflict` or `broken-premise`, and is otherwise `null`. Then `claim` says why it matters.
 
 ```json
 "decision": {
-  "question": "Should automatic repository context stay on by default?",
+  "question": "Should other repositories be read automatically?",
   "options": [
-    {"option": "Keep it on; --no-auto-context opts out.",
-     "pros": "Reviewers see linked repositories without extra arguments.",
-     "cons": "Every review fetches from the network."},
-    {"option": "Make it opt-in with a flag.",
-     "pros": "No network access unless asked for.",
-     "cons": "Reviews miss linked context unless the user remembers the flag."}
+    {"option": "Yes, unless it is turned off.", "pros": "Reviewers see linked repositories.", "cons": "Every review uses the network."},
+    {"option": "Only when asked for.", "pros": "No network use by surprise.", "cons": "Context is missed when it is forgotten."}
   ],
   "recommended": 1,
-  "reason": "Missing context caused most incomplete reviews, and the flag already covers offline use."
+  "reason": "Missing context caused most incomplete reviews."
 }
 ```
 
-- `question`: the one question the human answers, in plain words, ending with `?`. Someone who has not read the code must understand it. Name the behavior or choice, not functions, line numbers or internal IDs. About 20 words at most.
-- `options`: two or three realistic answers. `option` is a short sentence that says what happens if chosen; `pros` and `cons` give its main benefit and cost in one sentence each; all three are required. Include "keep it as it is" when that is a real option.
-- `recommended`: the 1-based number of the option you recommend. Recommend one whenever the evidence, the governing documents or the risk favor it; use `null` only when they do not.
-- `reason`: one or two sentences on why the recommended option wins, or, with `null`, why the evidence favors none and what would decide it.
-- For a decision, `claim` is one sentence on why it matters (the risk or conflict), and `evidence` the supporting detail. For any other finding, `decision` is `null`.
-
-- `type`, `impact` and `origin` take exactly one of the listed values. Choose the closest type: a contradiction between documents is `doc-conflict`, and an open question is `question`. Put explanations in `evidence` and `resolution`, never in `impact`.
-- `claim` and `evidence` are non-empty strings. Line numbers refer to the file in `head/`.
-- Write for the PR author: `claim` names the problem, `evidence` gives the concrete trigger and consequence (or violated clause), and `resolution` says what to change; a decision goes in `decision`. Keep these complementary and concise, with enough detail to act. Each field appears once in the author-facing report; verification history stays in the judge output. Report only supported issues; optional nits are not a quota.
+- `question`: about 20 plain words that end with `?`, understandable without having read the code.
+- `options`: two or three realistic answers, each with all three fields in one sentence each. Include keeping it as it is when that is realistic.
+- `recommended`: the number of the best option, or `null` when the evidence favors none.
+- `reason`: why it is the best, or what would decide it.

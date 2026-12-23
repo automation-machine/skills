@@ -121,6 +121,8 @@ def main(args: list[str]) -> int:
     env.update(GIT_DIR=str(root / ".git"), GIT_WORK_TREE=str(root), GIT_OPTIONAL_LOCKS="0", GIT_PAGER="cat", PAGER="cat")
     return subprocess.run([find_git(), "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
                            "-c", "safe.bareRepository=explicit", "-c", "log.showSignature=false",
+                           # --format=%G? checks a signature: let it start a program that does nothing.
+                           *(x for name in ("gpg", "gpg.ssh", "gpg.x509") for x in ("-c", f"{name}.program=false")),
                            command, *FIXED.get(command, []), *args], cwd=root, env=env).returncode
 
 
