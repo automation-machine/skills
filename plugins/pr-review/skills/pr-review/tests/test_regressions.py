@@ -753,6 +753,14 @@ class Pipeline(TempDir):
         self.assertEqual(info["unread_documents"], ["CLAUDE.md"])
         self.assertIn("Not read automatically (symlink or oversized): CLAUDE.md", info["limitations"])
 
+    def test_malformed_link_in_a_document_does_not_stop_the_review(self):
+        self.git("checkout", "-q", "main")
+        self.commit({"README.md": "[a](http://[server/x) [b](http://[server]:80/) [guide](\u65e5\u672c.md)\n"})
+        self.git("checkout", "-q", "feature")
+        info = json.loads((self.review("--prepare-only") / "meta" / "discovery.json").read_text(encoding="utf-8"))
+        self.assertEqual([link["url"] for link in info["external_links"]], ["http://[server/x", "http://[server]:80/"])
+        self.assertIn("日本.md", [item["path"] for item in info["priority"]])
+
     def test_untracked_files_are_reviewed_even_if_the_snapshot_would_ignore_them(self):
         # A linked .gitignore is a text file in the snapshot, and its target path then reads as a pattern.
         (self.repo / "[x].log").write_text("untracked\n", encoding="utf-8")
