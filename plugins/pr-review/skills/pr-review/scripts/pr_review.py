@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -943,13 +944,15 @@ class Runner:
         self.ws = ws
         self.timeout = timeout
         self.retries = retries
+        self.lock = threading.Lock()
         self.retried: dict[str, int] = {}  # stage -> new attempts after temporary failures
         self.events: list[str] = []
         self.stages: dict[str, str] = {}
 
     def status(self, line: str) -> None:
         self.events.append(line)
-        with (self.ws.dir / "status.txt").open("a", encoding="utf-8") as fh:
+        # One at a time: on Windows, stages that append at the same moment overwrite each other's lines.
+        with self.lock, (self.ws.dir / "status.txt").open("a", encoding="utf-8") as fh:
             fh.write(f"{dt.datetime.now():%H:%M:%S} {line}\n")
         log(line)
 
