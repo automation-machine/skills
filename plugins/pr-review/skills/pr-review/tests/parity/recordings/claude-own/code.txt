@@ -1,0 +1,101 @@
+I reviewed all six changed files and found four problems, two medium and two low. All of them come from reading the code; I ran no tests. One shell command (`wc` with a function listing) was denied for lack of approval, so I read the files with the Read and Grep tools instead.
+
+```json
+{
+  "summary": "The comparison stage is well contained: it is blinded, validated, only marks groups, and a failed call leaves the review complete. Combining agent groups with the existing textual deduplication can still list a collapsed problem twice, and lets a nit absorb a confirmed serious pre-existing finding. Two smaller gaps: a reviewer can set `part` itself, and unknown group IDs are silently ignored.",
+  "findings": [
+    {
+      "id": "C1",
+      "lens": "correctness",
+      "type": "bug",
+      "impact": "medium",
+      "origin": "introduced",
+      "file": "plugins/pr-review/skills/pr-review/scripts/pr_review.py",
+      "line_start": 1455,
+      "line_end": 1467,
+      "claim": "A textual duplicate of a finding that is collapsed by group reappears in the report as a separate finding.",
+      "evidence": "Take code finding C (app.py), a differently worded intent finding I (README), and an external finding X that textually duplicates I. In `match_problems`, the first pass folds X into I, so only C and I are compared and marked. In `synthesize`, C absorbs I by group. X has no `same_problem` and is compared only with `kept`, which no longer holds I, so X is listed and counted again. Without the grouping, X would have been folded into I.",
+      "source": {"path": null, "section": null, "kind": "none", "status": "none"},
+      "needs_decision": false,
+      "resolution": "Do the textual collapse first and then apply groups to its survivors, carrying their `also_reported_by` along, or copy the group mark to each textual duplicate. Add a three-finding test for this case.",
+      "decision": null
+    },
+    {
+      "id": "C2",
+      "lens": "correctness",
+      "type": "bug",
+      "impact": "medium",
+      "origin": "introduced",
+      "file": "plugins/pr-review/skills/pr-review/scripts/pr_review.py",
+      "line_start": 1457,
+      "line_end": 1461,
+      "claim": "Group collapsing can hide a confirmed high or critical pre-existing finding under a low-impact nit.",
+      "evidence": "A confirmed, introduced, low finding (`optional`) sorts before a confirmed, pre-existing, critical one (`noted`), and `absorbs(nit, critical)` returns True. If the comparer groups them, for example because the judge gave two descriptions of one problem different origin and impact, the critical one becomes an \"Also reported as\" line without its impact under the nit. If that nit is beyond `MAX_OPTIONAL` (5), neither appears in report.md. The textual rule needs the same type and similar wording, so grouping makes this much more reachable.",
+      "source": {"path": null, "section": null, "kind": "none", "status": "none"},
+      "needs_decision": false,
+      "resolution": "For group collapsing, do not let a finding absorb one of higher impact, or keep the higher-impact one visible as its own note. Add a test with a nit and a pre-existing critical finding.",
+      "decision": null
+    },
+    {
+      "id": "C3",
+      "lens": "correctness",
+      "type": "bug",
+      "impact": "low",
+      "origin": "introduced",
+      "file": "plugins/pr-review/skills/pr-review/scripts/pr_review.py",
+      "line_start": 1297,
+      "line_end": 1297,
+      "claim": "An answer can still set `part`, which decides which findings count as coming from different reviewers.",
+      "evidence": "`normalize_finding` keeps any integer `raw[\"part\"]`, and only `merge_parts` overwrites it. An undivided code, intent or external answer with `part: 1` on one finding and `part: 2` on another makes `reviewer()` treat them as two reviewers, so a group can collapse two problems that one reviewer listed separately. This contradicts the comment that only the pipeline says what may be collapsed.",
+      "source": {"path": null, "section": null, "kind": "none", "status": "none"},
+      "needs_decision": false,
+      "resolution": "Drop `part` from the raw answer and pass it to `normalize_finding` from pipeline-owned data, for example a uid-to-part map or the `P<n>-` ID prefix that `merge_parts` adds, applied only when the code review was divided.",
+      "decision": null
+    },
+    {
+      "id": "C4",
+      "lens": "maintainability",
+      "type": "maintainability",
+      "impact": "low",
+      "origin": "introduced",
+      "file": "plugins/pr-review/skills/pr-review/scripts/pr_review.py",
+      "line_start": 1491,
+      "line_end": 1494,
+      "claim": "Group IDs that match no input finding are ignored without a repair or a warning, so a failed comparison can look successful.",
+      "evidence": "An answer with `findings: [\"J1\", \"J2\"]` instead of `D` IDs passes `validation_errors`, the stage is marked complete, nothing is collapsed, and no message says why. The judge and rebuttal stages treat mismatched IDs as a failure.",
+      "source": {"path": null, "section": null, "kind": "none", "status": "none"},
+      "needs_decision": false,
+      "resolution": "When a group names an ID that was not in the input, add a warning to `ws.warnings`, or mark the comparison as skipped.",
+      "decision": null
+    }
+  ],
+  "coverage": [
+    {"check": "documentation", "status": "not-applicable", "reason": "Checking documents against specs and behaviour belongs to the other reviewer."},
+    {"check": "governance", "status": "pass", "reason": "Read the new duplicates.md prompt and the SKILL.md version bump as content; no correctness or security problem found."},
+    {"check": "implementation", "status": "finding", "reason": "C1 to C4."},
+    {"check": "tests", "status": "finding", "reason": "The new tests do not cover the cases in C1 and C2, and the `part` test in C3 uses only a non-integer value."},
+    {"check": "cross-artifact", "status": "pass", "reason": "The prompt's output format matches the validator and the mock; agent.sh gives judge* stages the judge model; the prompts directory is copied to templates."}
+  ],
+  "sources": [
+    {"path": "plugins/pr-review/skills/pr-review/scripts/pr_review.py", "revision": "head", "role": "implementation", "reason": "Changed code, with its callers and callees."},
+    {"path": "plugins/pr-review/skills/pr-review/scripts/mock_agent.py", "revision": "head", "role": "test support", "reason": "Canned answer for the new stage."},
+    {"path": "plugins/pr-review/skills/pr-review/SKILL.md", "revision": "head", "role": "governance", "reason": "Changed skill instructions."}
+  ],
+  "files_read": [
+    "plugins/pr-review/skills/pr-review/README.md",
+    "plugins/pr-review/skills/pr-review/SKILL.md",
+    "plugins/pr-review/skills/pr-review/prompts/duplicates.md",
+    "plugins/pr-review/skills/pr-review/scripts/mock_agent.py",
+    "plugins/pr-review/skills/pr-review/scripts/pr_review.py",
+    "plugins/pr-review/skills/pr-review/tests/test_regressions.py"
+  ],
+  "files_not_read": [],
+  "missing_context": [],
+  "not_checked": [
+    "No tests or code were run; all findings come from reading the code.",
+    "Git history was not consulted to see whether an earlier fix is being undone.",
+    "pr_review.py was read from line 950 to the end, plus the constants and the diff; earlier unchanged code was only searched.",
+    "How often a real comparison agent produces the groups behind C1 and C2 cannot be determined statically."
+  ]
+}
+```

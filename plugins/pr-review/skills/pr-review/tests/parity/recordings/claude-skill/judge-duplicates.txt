@@ -1,0 +1,15 @@
+I found one duplicate pair: D7 and D9. Both say nothing confirms that installing bubblewrap and socat lets Claude reviewers keep Bash, and so Git history, on the `ubuntu-latest` runner. The other findings each need their own fix.
+
+D7 also notes in passing that the probe doesn't test mounting `/proc`. Its claim and proposed resolution don't depend on that point, so I still grouped the pair.
+
+```json
+{
+  "groups": [
+    {
+      "id": "G1",
+      "findings": ["D7", "D9"],
+      "reason": "Running the workflow once on ubuntu-latest to confirm Claude keeps Git history, and adding an AppArmor or sysctl step if it does not, resolves both."
+    }
+  ]
+}
+```

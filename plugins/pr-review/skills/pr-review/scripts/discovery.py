@@ -158,6 +158,13 @@ def search_terms(changed: list[str], claims: str) -> list[str]:
     return sorted(terms, key=lambda t: (-len(t), t))[:MAX_TERMS]
 
 
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="\n") as fh:  # the same bytes on every system
+        fh.write(text)
+    return path
+
+
 def inventory(root: Path, ref: str = 'HEAD') -> list[str]:
     return subprocess.check_output(['git', 'ls-tree', '-rz', '--name-only', ref], cwd=root).decode().split('\0')[:-1]
 
@@ -277,11 +284,11 @@ def prepare_context(base: Path, head: Path, changed: list[str], claims: str, met
     info['artifacts'] = manifest
     info['head_documents'] = [f for f in head_files if document(f) and not historical(f) and f in changed]
     info['checks'] = sorted({k for a in manifest if not a['historical'] for k in a['kinds']})
-    (meta / 'discovery.json').write_text(json.dumps(info, indent=2) + '\n', encoding='utf-8')
-    (meta / 'artifacts.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
-    (meta / 'files-index.txt').write_text('\n'.join(base_files) + '\n', encoding='utf-8')
-    (meta / 'docs-index.txt').write_text('\n'.join(info['documents']) + '\n', encoding='utf-8')
-    (meta / 'context-start.md').write_text(
+    write(meta / 'discovery.json', json.dumps(info, indent=2) + '\n')
+    write(meta / 'artifacts.json', json.dumps(manifest, indent=2) + '\n')
+    write(meta / 'files-index.txt', '\n'.join(base_files) + '\n')
+    write(meta / 'docs-index.txt', '\n'.join(info['documents']) + '\n')
+    write(meta / 'context-start.md',
         '# Context discovery\n\nRead the entry points, then select relevant documents progressively. '
         'This is a reading order, not an obligation to load every document, except that every '
         'repository review checklist listed below must be read and applied. '
@@ -290,5 +297,5 @@ def prepare_context(base: Path, head: Path, changed: list[str], claims: str, met
         '\n\n## Limitations\n\n' + '\n'.join('- ' + s for s in info['limitations']) +
         '\n\nMissing and external links are listed in discovery.json. '
         'Determine which govern this change. Referenced repositories found locally or cloned are in sources/ '
-        '(see meta/sources.json); record governing sources that remain unavailable in missing_context.\n', encoding='utf-8')
+        '(see meta/sources.json); record governing sources that remain unavailable in missing_context.\n')
     return info

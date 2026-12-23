@@ -1,0 +1,65 @@
+I judged all six findings by reading the code; nothing from the change was run. One combined shell command (listing the `head/` files, then printing the two scripts and some `meta/` files) was denied because it needed approval. I didn't retry it and read those files with the Read and Grep tools instead.
+
+- **Confirmed:** J1, J3, J5 and J6.
+- **Uncertain:** J2 and J4. Both depend on how an external program behaves (Git for Windows and the pinned Claude CLI), which the work directory can't show. Each verdict names the check that would settle it.
+
+```json
+{
+  "verdicts": [
+    {
+      "id": "J1",
+      "verdict": "confirmed",
+      "reason": "README.md:301 still allows any pinned skill version from 1.7.4, while the diff adds --restricted/--safe-mode and the token unsetting only in 1.11.0. README.md:385, also new, promises that isolation in the same section without a version condition.",
+      "how_verified": "read-code",
+      "impact": "medium",
+      "origin": "introduced",
+      "missing_evidence": null
+    },
+    {
+      "id": "J2",
+      "verdict": "uncertain",
+      "reason": "The guard gap is real: the pattern `[A-Za-z]:[/\\\\]*` at git-ro.sh:87 needs a slash after the colon, so `D:secret.txt` passes. That `git diff` then switches to no-index mode and prints the file depends on Git for Windows path handling, which is not in the work directory and was not run; a same-drive `C:name` would probably resolve inside the snapshot, so the exposure is mainly other drives.",
+      "how_verified": "read-code",
+      "impact": "medium",
+      "origin": "introduced",
+      "missing_evidence": "On Windows, run `git-ro.sh -C head diff <snapshot file> D:<file on another drive>` and see whether the outside file's content is printed."
+    },
+    {
+      "id": "J3",
+      "verdict": "confirmed",
+      "reason": "The tests replace bwrap and socat with stubs, checks.txt reports no CI, the description and commit messages record no live run, and the diff leaves the earlier 'Tested on' note unchanged. If the probe at agent.sh:51 fails on the runner, Bash is dropped with only a warning and the job can still pass; whether it actually fails there is not established.",
+      "how_verified": "read-code",
+      "impact": "medium",
+      "origin": "introduced",
+      "missing_evidence": null
+    },
+    {
+      "id": "J4",
+      "verdict": "uncertain",
+      "reason": "agent.sh adds no deny rule for `git` or `rg` and relies on Claude Code's built-in approval of read-only commands for ls and cat (comment at line 45). Whether CLI 2.1.355 also auto-approves plain read-only git under these flags cannot be checked from the work directory, although I recall its documentation saying it does.",
+      "how_verified": "read-code",
+      "impact": "medium",
+      "origin": "pre-existing",
+      "missing_evidence": "Run the pinned CLI 2.1.355 with agent.sh's Claude flags and ask it to run `git -C head log -1`, then see whether it executes or is denied."
+    },
+    {
+      "id": "J5",
+      "verdict": "confirmed",
+      "reason": "final_error (pr_review.py:1246-1247) keeps one line from the last five, so a Node crash ending in `Node.js v20.x`, with no matching line there or in the output files, reports only that line. Before the change, the first 300 characters of stderr were shown.",
+      "how_verified": "read-code",
+      "impact": "low",
+      "origin": "introduced",
+      "missing_evidence": null
+    },
+    {
+      "id": "J6",
+      "verdict": "confirmed",
+      "reason": "work_header (pr_review.py:968-976) always says to run git through git-ro.sh, and code-reviewer.md:12 asks for it too. The agent_notes text goes only to ws.warnings and the status output, not into prompts, while agent.sh:53 removes Bash.",
+      "how_verified": "read-code",
+      "impact": "low",
+      "origin": "introduced",
+      "missing_evidence": null
+    }
+  ]
+}
+```

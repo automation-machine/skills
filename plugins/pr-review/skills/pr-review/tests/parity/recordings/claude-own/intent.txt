@@ -1,0 +1,100 @@
+The change does what its commit subject says. I found no blocking intent problem, only one test gap, one missing validation record and one choice for you about what the report shows.
+
+One command was denied during the review because it changed folders twice. I read those files directly instead, so nothing was left unread because of it. I did not run any tests.
+
+```json
+{
+  "summary": "The change adds a blinded agent comparison after judging that groups findings from different reviewers describing one problem, and code then collapses each group under the existing visibility rules, taking at most one finding per reviewer. It matches the intent of the commit subject, and the README describes the mechanism accurately. There is no spec, so the criteria below are inferred from the commit subject and the changed README. The gaps are an untested rendering path, no record of a live-agent run for the new prompt, and an open choice about how much of a collapsed finding the report keeps.",
+  "acceptance_criteria": [
+    {"id": "AC-1", "status": "partly-met", "evidence": "match_problems() and deduplicate() collapse grouped findings, and a pipeline test shows this with the mock agent. Whether a real agent groups differently worded findings correctly, following prompts/duplicates.md, is not shown."},
+    {"id": "AC-2", "status": "met", "evidence": "absorbs() still applies to grouped findings, a group takes one finding per reviewer, and the collapsed claim and location are listed as 'Also reported as'. Unit tests cover these rules. How much detail the list should keep is raised in I3."},
+    {"id": "AC-3", "status": "met", "evidence": "A failed comparison marks the stage 'skipped', adds a warning, and synthesize() does not count it as incomplete. test_partial_failure_to_compare_findings_keeps_the_review_complete asserts this."},
+    {"id": "AC-4", "status": "met", "evidence": "The README flow diagram and Output section describe the comparison, its condition, cost, failure behavior and final.json fields, consistent with the code. SKILL.md has the new version."}
+  ],
+  "findings": [
+    {
+      "id": "I1",
+      "lens": "evidence",
+      "type": "evidence-gap",
+      "impact": "medium",
+      "origin": "introduced",
+      "file": "plugins/pr-review/skills/pr-review/scripts/pr_review.py",
+      "line_start": 1579,
+      "line_end": 1579,
+      "claim": "No test checks that a finding collapsed into a decision still appears in the report.",
+      "evidence": "Removing `lines += also_reported(f)` from render_decision() would pass the added tests: the only 'Also reported as' assertion is for a bug rendered by render_finding(). The collapsed finding would then vanish from report.md, although the README says the finding that stays names it.",
+      "source": {"path": "plugins/pr-review/skills/pr-review/README.md", "section": "Output and completion", "kind": "descriptive", "status": "proposed"},
+      "needs_decision": false,
+      "resolution": "Add a test that renders a decision finding with `also_reported_as` and asserts that the collapsed location and claim are in the output.",
+      "decision": null
+    },
+    {
+      "id": "I2",
+      "lens": "evidence",
+      "type": "evidence-gap",
+      "impact": "low",
+      "origin": "introduced",
+      "file": "plugins/pr-review/skills/pr-review/prompts/duplicates.md",
+      "line_start": 1,
+      "line_end": 33,
+      "claim": "Nothing shows that a real agent following the new prompt groups the same problem and keeps different ones apart.",
+      "evidence": "The tests use mock_agent.py, which groups by matching configured substrings. The README asks for a real-PR trial after changes to prompts or output validation, and both changed. The commit message records no run.",
+      "source": {"path": "plugins/pr-review/skills/pr-review/README.md", "section": "Validation and evaluation", "kind": "normative", "status": "accepted"},
+      "needs_decision": false,
+      "resolution": "Run the pipeline on a PR where the reviewers report one problem in different words, check the groups, and record the run and its `skill_digest` in the PR description.",
+      "decision": null
+    },
+    {
+      "id": "I3",
+      "lens": "intent",
+      "type": "question",
+      "impact": "low",
+      "origin": "introduced",
+      "file": "plugins/pr-review/skills/pr-review/scripts/pr_review.py",
+      "line_start": 1539,
+      "line_end": 1543,
+      "claim": "The posted report can lose the fix or source clause the author needs, because a collapsed finding keeps only its location and claim.",
+      "evidence": "If an intent violation is collapsed into a code bug, the violation's governing source and suggested resolution are not in report.md. The group's reason, which the prompt defines as the one fix that resolves all of them, is stored in final.json as `same_problem_reason` and never rendered.",
+      "source": {"path": "plugins/pr-review/skills/pr-review/README.md", "section": "Output and completion", "kind": "descriptive", "status": "accepted"},
+      "needs_decision": true,
+      "resolution": "Decide what report.md keeps from a collapsed finding, and render it in also_reported().",
+      "decision": {
+        "question": "Should the report show more than the location and claim of a collapsed finding?",
+        "options": [
+          {"option": "Keep only the location and claim.", "pros": "The report stays shortest.", "cons": "The author may need final.json to find the fix or the rule that applies."},
+          {"option": "Also show the shared fix and the collapsed finding's source clause.", "pros": "The author can act on every grouped location and sees the rule behind it.", "cons": "Each collapsed entry adds a line or two to the report."}
+        ],
+        "recommended": 2,
+        "reason": "The report is what gets posted, and the README says each finding gives its source clause or consequence and a suggested fix."
+      }
+    }
+  ],
+  "coverage": [
+    {"check": "documentation", "status": "pass", "reason": "The changed README claims agree with match_problems(), deduplicate() and synthesize()."},
+    {"check": "governance", "status": "pass", "reason": "The new duplicates.md instructions are conservative about grouping and ask for no re-judging. The SKILL.md change is the version number only."},
+    {"check": "implementation", "status": "pass", "reason": "Checked for fit with the intent only; correctness, security and maintainability belong to the other reviewer."},
+    {"check": "tests", "status": "finding", "reason": "See I1 and I2."},
+    {"check": "cross-artifact", "status": "pass", "reason": "Prompt, validation, mock agent and README agree on the `groups` format and the failure behavior. The review workflow still pins 1.11.0, which the history shows is updated in a follow-up commit."}
+  ],
+  "sources": [
+    {"path": "AGENTS.md", "revision": "base", "role": "repository entry point", "reason": "States how pr-review is tested."},
+    {"path": "plugins/pr-review/skills/pr-review/README.md", "revision": "head", "role": "design and validation rules", "reason": "Describes the report contents, deduplication and required validation."},
+    {"path": "plugins/pr-review/skills/pr-review/SKILL.md", "revision": "head", "role": "skill instructions", "reason": "Changed file; describes the stages and how the report is presented."},
+    {"path": "plugins/pr-review/skills/pr-review/scripts/pr_review.py", "revision": "head", "role": "implementation", "reason": "Used to verify the documented behavior."}
+  ],
+  "files_read": [
+    "plugins/pr-review/skills/pr-review/README.md",
+    "plugins/pr-review/skills/pr-review/SKILL.md",
+    "plugins/pr-review/skills/pr-review/prompts/duplicates.md",
+    "plugins/pr-review/skills/pr-review/scripts/mock_agent.py",
+    "plugins/pr-review/skills/pr-review/scripts/pr_review.py",
+    "plugins/pr-review/skills/pr-review/tests/test_regressions.py"
+  ],
+  "files_not_read": [],
+  "missing_context": [],
+  "not_checked": [
+    "Tests were not run; test effectiveness is reasoned from the code.",
+    "How real agents behave with prompts/duplicates.md could not be established statically."
+  ]
+}
+```

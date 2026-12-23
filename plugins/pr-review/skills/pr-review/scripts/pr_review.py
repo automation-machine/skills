@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 
 import agents as clis
-from discovery import classify, historical, prepare_context, inventory, openspec_configs, text_file
+from discovery import classify, historical, prepare_context, inventory, openspec_configs, text_file, write
 from processes import pause, remove_tree, run_tree, stop_on_signals
 from scope import file_diffs, generated_paths, plan_parts
 
@@ -114,12 +114,6 @@ def git(repo: Path, *args: str) -> str:
 def ref_exists(repo: Path, ref: str) -> bool:
     return subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref + "^{commit}"],
                           cwd=repo, capture_output=True).returncode == 0
-
-
-def write(path: Path, text: str) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return path
 
 
 def extract_json(text: str, key: str) -> dict | None:
@@ -1318,12 +1312,16 @@ def blind(f: dict, new_id: str, **extra) -> dict:
     return {"id": new_id, **{k: f.get(k) for k in PUBLIC_FIELDS}, **extra}
 
 
+def shuffled(findings: list[dict], seed: str) -> list[dict]:
+    """An order that says nothing about who wrote a finding, and that is the same each time for the same change."""
+    return sorted(findings, key=lambda f: hashlib.sha256(f"{seed} {f['uid']}".encode()).hexdigest())
+
+
 def judge(runner: Runner, agent: str, findings: list[dict], round_no: int, batch: int, prefix: str = "") -> None:
     """Shuffle, blind and batch findings; one fresh judge per batch; record verdicts."""
     label = "intent gate" if prefix else f"judge round {round_no}"
     prefix = prefix or f"judge-r{round_no}"
-    order = findings[:]
-    random.Random(runner.ws.head_sha + prefix).shuffle(order)
+    order = shuffled(findings, runner.ws.head_sha + prefix)
     mappings, jobs = {}, []
     for b, start in enumerate(range(0, len(order), batch), 1):
         stage = f"{prefix}-b{b}"
@@ -1499,7 +1497,7 @@ def match_problems(runner: Runner, agent: str, findings: list[dict]) -> None:
     if not any(reviewer(a) != reviewer(b) and absorbs(a, b) for a, b in itertools.combinations(left, 2)):
         return
     stage = "judge-duplicates"  # agents.py gives judge* stages the judge's model
-    random.Random(runner.ws.head_sha + stage).shuffle(left)
+    left = shuffled(left, runner.ws.head_sha + stage)
     by_uid = {f["uid"]: f for f in findings}
     ids = {f"D{n}": by_uid[f["uid"]] for n, f in enumerate(left, 1)}
     data = runner.fan_out("duplicates.md", "groups", [(agent, stage, [blind(f, fid) for fid, f in ids.items()])])[stage]

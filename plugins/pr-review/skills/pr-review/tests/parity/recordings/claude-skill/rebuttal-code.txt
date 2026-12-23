@@ -1,0 +1,13 @@
+I'm withdrawing both findings because I couldn't produce the run results the judge asked for. Neither is disproven; both remain untested.
+
+- **R1 (drive-relative path in `git diff`):** showing this means running `git-ro.sh` from the change on Windows, which the protocol forbids. The tests in `test_regressions.py` (around lines 560–583) have no drive-relative case, so they don't show the outcome either way. The gap in the pattern at `git-ro.sh:87` is real, as the judge said, but I can't show that it leaks file content.
+- **R2 (plain `git` under Claude Code):** showing this means running CLI 2.1.355 and plain `git`, and this review allows neither. The work directory has nothing that records how that version auto-approves commands. `reference/protocol.md:8` says plain git "is denied on some hosts", but that doesn't establish what Claude Code does under these flags.
+
+```json
+{
+  "responses": [
+    {"id": "R1", "action": "withdraw", "evidence": "I cannot provide the requested Windows run: the protocol forbids running code from the change. The tests in test_regressions.py (about lines 560-583) include no drive-relative case, and nothing I searched shows that Git for Windows would print the outside file. The gap in the pattern at git-ro.sh:87 is real, but the leak is unverified, not disproven."},
+    {"id": "R2", "action": "withdraw", "evidence": "I cannot provide the requested run of Claude Code 2.1.355: it is not permitted in this review, and my search of the work directory found no record of that version's auto-approval of read-only git. The remark in reference/protocol.md:8 that plain git is denied on some hosts does not establish it. The behaviour is unverified, not disproven."}
+  ]
+}
+```

@@ -1,0 +1,4 @@
+Review from another tool
+
+1. src/pris.py:2 drops the first item (high) 🙂
+2. The docs are stale: søgning.md
