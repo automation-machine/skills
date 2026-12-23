@@ -14,13 +14,16 @@ export function git(repo: string, args: string[], input?: string): string {
 
 type Files = Record<string, string | Buffer | null>;
 /** Commit through the index, so that names which Windows cannot store are in the history as well. */
-function commit(repo: string, message: string, files: Files, links: Record<string, string> = {}): void {
+export function commit(repo: string, message: string, files: Files, links: Record<string, string> = {}): void {
   const lines: string[] = [];
-  const blob = (content: string | Buffer) => {
-    const file = path.join(repo, '.git', 'blob');
+  const all = [...Object.values(files).filter(content => content !== null), ...Object.values(links)];
+  const written = all.map((content, i) => {
+    const file = path.join(repo, '.git', `blob${i}`);
     fs.writeFileSync(file, content);
-    return git(repo, ['hash-object', '-w', '--no-filters', file]);
-  };
+    return file;
+  });
+  const ids = git(repo, ['hash-object', '-w', '--no-filters', '--stdin-paths'], written.join('\n') + '\n').split('\n');
+  const blob = (content: string | Buffer) => ids[all.indexOf(content)]!;
   for (const [name, content] of Object.entries(files)) {
     lines.push(content === null ? `0 ${'0'.repeat(40)}\t${name}` : `100644 ${blob(content)}\t${name}`);
   }
