@@ -67,7 +67,7 @@ export function run(cmd: string[], { timeout, env, cwd, log, input, terminal = f
     child.stderr?.on('data', (bytes: Buffer) => err.push(bytes));
     child.stdin?.on('error', () => { /* it ended without reading its input */ });
     child.stdin?.end(input);
-    if (timeout !== undefined) timer = setTimeout(() => { expired = true; kill(child); }, timeout * 1000);
+    if (timeout !== undefined) timer = setTimeout(() => { expired = true; kill(child); }, Math.min(timeout * 1000, 2 ** 31 - 1)); // more would count as none
 
     const finish = (error?: Error) => {
       clearTimeout(timer);

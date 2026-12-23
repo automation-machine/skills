@@ -42,6 +42,13 @@ test('a program in the directory that a command runs in is not used', async t =>
   assert.match((await run(['git', '--version'], { cwd: tmp })).stdout, /^git version/);
 });
 
+test('a batch file before the program on PATH is passed over', { skip: !windows }, async t => {
+  const tmp = temporary(t);
+  write(path.join(tmp, 'git.cmd'), '@echo wrapper\r\n');
+  environment(t, { PATH: tmp + path.delimiter + process.env.PATH });
+  assert.match((await run(['git', '--version'])).stdout, /^git version/);
+});
+
 test('a timeout stops the agent and what it waits for, and keeps what was printed', async t => {
   const tmp = temporary(t), own = path.join(tmp, 'own'), child = path.join(tmp, 'child');
   fakeAgent(tmp, `import { createRequire } from 'node:module'; import { spawnSync, spawn } from 'node:child_process';

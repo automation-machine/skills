@@ -62,7 +62,7 @@ const sourceLine = ({ source }: Json): string[] => source?.path
 export function renderDecision(f: Json, labels: string[]): string {
   const decision: Json = isObject(f.decision) ? f.decision : {};
   const claim = text(f.claim), question = text(decision.question || claim), reason = text(decision.reason), { recommended } = decision;
-  const options: Json[] = (decision.options ?? []).map((o: unknown) => isObject(o) ? o : { option: o }).filter((o: Json) => text(o.option));
+  const options: Json[] = (Array.isArray(decision.options) ? decision.options : []).map((o: unknown) => isObject(o) ? o : { option: o }).filter((o: Json) => text(o.option));
   const out = [`### Decide: ${question}`, '', `${codeSpan(location(f))} (${labels.join(', ')})`, ''];
   if (claim && claim !== question) out.push(claim, '');
   if (options.length) {

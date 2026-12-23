@@ -38,7 +38,7 @@ async function network(cmd: string[], timeout: number, check = true): Promise<st
   const env = { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes', ...process.env, GIT_TERMINAL_PROMPT: '0' };
   const { code, stdout, stderr } = await run(cmd, { timeout, env });
   if (check && code !== 0) throw new Failure(`${cmd.slice(0, 3).join(' ')} failed: ${(stderr || stdout).trim().slice(0, 300)}`);
-  return stdout;
+  return stdout || (check ? '' : stderr);
 }
 
 type Repository = { name: string; visibility: string };
@@ -234,7 +234,7 @@ async function autoContextSources(ws: Workspace, text: AutoText, wanted: Set<str
   const gitDirectory = path.resolve((await git(ws.repo, 'rev-parse', '--path-format=absolute', '--git-common-dir')).trim());
   const roots = (await contextRoots(gitDirectory)).filter(isDirectory);
   if (!roots.length) return;
-  const seconds = Number(process.env.PR_REVIEW_CONTEXT_TIMEOUT ?? AUTO_CONTEXT_SECONDS);
+  const seconds = Number(process.env.PR_REVIEW_CONTEXT_TIMEOUT || AUTO_CONTEXT_SECONDS);
   if (Number.isNaN(seconds)) throw new Exit('PR_REVIEW_CONTEXT_TIMEOUT must be a number of seconds');
   const budget = new Budget(seconds);
   const supplied = new Set(ws.contextSources.map(s => s.name));

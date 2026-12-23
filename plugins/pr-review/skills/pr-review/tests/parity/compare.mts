@@ -22,7 +22,7 @@ const recordings = path.join(here, 'recordings');
 const posix = (p: string) => p.replaceAll('\\', '/');
 
 type Scenario = { name: string; repo: string; args: string[]; env?: Record<string, string>;
-  /** Afterwards, post the report with these arguments. */ post?: string[]; /** Both sides change the repository. */ inTurn?: true };
+  /** Afterwards, post the report with these arguments. */ post?: string[]; postEnv?: Record<string, string>; /** Both sides change the repository. */ inTurn?: true };
 type Outcome = { code: number | null; files: Map<string, string> };
 
 // ------------------------------------------------------------------ what may differ
@@ -68,7 +68,8 @@ function run(command: string[], s: Scenario, top: string, agents: string): Promi
   s = { ...s, env: Object.fromEntries(Object.entries(s.env ?? {}).map(([k, v]) => [k, v.replaceAll('<TOP>', top)])) };
   const env: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(process.env)) if (!k.startsWith('PR_REVIEW_')) env[k] = v;
-  Object.assign(env, { PR_REVIEW_AGENTS_DIR: agents, ...s.env });
+  const date = '2026-01-02T00:00:00Z'; // of the snapshot's commit, whose ID would tell which second it was
+  Object.assign(env, { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date, PR_REVIEW_AGENTS_DIR: agents, ...s.env });
   fs.mkdirSync(top, { recursive: true });
   return new Promise((resolve, reject) => {
     const child = spawn(command[0]!, [...command.slice(1), '--workdir', top, ...s.args], { cwd: s.repo, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -91,7 +92,7 @@ function run(command: string[], s: Scenario, top: string, agents: string): Promi
       if (fs.existsSync(work)) collect(work, '', files, add);
       if (s.post) {
         const { status, stdout, stderr } = spawnSync(command[0]!, [...command.slice(1), '--post-report', path.join(work, 'report.md'), ...s.post],
-          { cwd: s.repo, env });
+          { cwd: s.repo, env: { ...env, ...s.postEnv } });
         const posted = path.join(top, 'posted.md');
         add('posting', Buffer.concat([Buffer.from(`${status}\n`), stdout, stderr, fs.existsSync(posted) ? fs.readFileSync(posted) : Buffer.of()]));
       }
@@ -162,6 +163,7 @@ function scenarios(top: string, history: number): Scenario[] {
   mock('nothing-found', ['--parallel'], { EMPTY: '1' });
   mock('judge-fails', ['--parallel'], { FAIL_STAGE: 'judge-r1-b1' });
   mock('all-fail', ['--only', 'code'], { FAIL_STAGE: 'code' });
+  mock('skill-fails', ['--agent', 'mock-skill', '--only', 'code', '--retries', '0'], { NO_SKILL: '1' });
   mock('nothing-to-review', [], {}, repo, 'main');
   mock('unknown-agent', ['--judge-agent', 'nope']);
   mock('context-source', ['--prepare-only', '--no-auto-context', '--context-source', `billing-service=${path.join(top, 'billing-service')}@main`,
@@ -181,6 +183,7 @@ function scenarios(top: string, history: number): Scenario[] {
     pr('other-url', [], { pr: { url: 'https://github.com/acme/Other/pull/7' } }, { args: ['https://github.com/acme/Shop/pull/7/files', '--agent', 'mock'] });
     pr('moved', ['--parallel'], { moved: true }, { post: ['--approved-head', head] });
     pr('posted', ['--parallel'], {}, { post: ['--approved-head', head] });
+    pr('moved-before-posting', ['--parallel'], {}, { post: ['--approved-head', head], postEnv: { FAKE_GH: '{"moved": true}' } });
     pr('posted-wrong-head', ['--only', 'code'], {}, { post: ['--approved-head', 'abc'] });
     pr('no-remote', ['--prepare-only'], {}, { args: ['--prepare-only', '--remote', 'upstream', '--base', 'main', '--agent', 'mock'] });
   }
@@ -201,6 +204,8 @@ function configureAgents(dir: string): string {
   const review = { label: 'mock built-in review', run: [script, '--built-in-review'] };
   const interpreter = execFileSync(python, ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim();
   fs.writeFileSync(path.join(dir, 'mock.json'), JSON.stringify({ command: interpreter, run: [script, '{prompt_file}'], code_review: review }));
+  fs.writeFileSync(path.join(dir, 'mock-skill.json'), JSON.stringify({ extends: 'mock',
+    code_review: { label: 'Mock skill', skill: 'mock-review', arguments: 'medium', default: true } }));
   for (const name of fs.existsSync(recordings) ? fs.readdirSync(recordings) : []) {
     fs.writeFileSync(path.join(dir, `replay-${name}.json`), JSON.stringify({ command: process.execPath,
       run: [posix(path.join(here, 'replay.mjs')), '{prompt_file}', posix(path.join(recordings, name))],

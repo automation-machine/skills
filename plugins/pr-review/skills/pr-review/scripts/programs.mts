@@ -20,11 +20,11 @@ function runnable(file: string): boolean {
 }
 
 /** A program on PATH. Never one in the current directory, which may hold reviewed files (Windows looks there first). */
-export function onPath(command: string): string | null {
+export function onPath(command: string, batch = true): string | null {
   let endings = [''];
   if (windows) {
     const known = (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').toLowerCase().split(';').filter(Boolean);
-    if (!known.includes(path.extname(command).toLowerCase())) endings = known;
+    if (!known.includes(path.extname(command).toLowerCase())) endings = known.filter(ending => batch || !['.cmd', '.bat'].includes(ending));
   }
   const folders = isAbsolute(command) ? [''] : (process.env.PATH ?? '').split(path.delimiter).filter(isAbsolute);
   for (const folder of folders) {
@@ -38,10 +38,10 @@ export function onPath(command: string): string | null {
 
 /**
  * The full path of a program to start. Always start one by this: given a bare name, Windows takes a git.exe in the
- * directory it is started in, which may hold reviewed files.
+ * directory it is started in, which may hold reviewed files. A batch file cannot be started without a shell.
  */
 export function find(command: string): string {
-  const file = onPath(command);
+  const file = onPath(command, false);
   if (!file) throw Object.assign(new Error(`${command} was not found on PATH`), { code: 'ENOENT', syscall: 'spawn' });
   return file;
 }

@@ -264,7 +264,7 @@ def network(cmd: list[str], timeout: int = 300, check: bool = True) -> str:
     result = run_tree(cmd, timeout=timeout, env=env)
     if check and result.returncode != 0:
         raise RuntimeError(f"{' '.join(cmd[:3])} failed: {(result.stderr or result.stdout).strip()[:300]}")
-    return result.stdout or ""
+    return result.stdout or ("" if check else result.stderr) or ""
 
 
 def repo_name(url: str) -> str:
