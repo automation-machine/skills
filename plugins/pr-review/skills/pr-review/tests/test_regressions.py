@@ -418,6 +418,20 @@ class RefreshHead(unittest.TestCase):
         self.assertEqual(self.check(*[RuntimeError("HTTP 502")] * 3), ("unavailable", 3))
 
 
+class Status(TempDir):
+    def test_parallel_stages_lose_no_lines(self):
+        ws = pr_review.Workspace()
+        ws.dir = self.tmp
+        runner = pr_review.Runner(ws, 30)
+        with patch.object(pr_review, "log"):
+            threads = [threading.Thread(target=lambda: [runner.status("x") for _ in range(100)]) for _ in range(8)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(len((self.tmp / "status.txt").read_text(encoding="utf-8").splitlines()), 800)
+
+
 class FailureReason(TempDir):
     def test_cause_printed_as_the_answer_is_reported(self):
         self.fake_agent("print('Failed to authenticate. API Error: 401'); raise SystemExit(1)")
