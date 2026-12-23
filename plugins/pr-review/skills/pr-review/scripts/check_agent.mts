@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as agents from './agents.mts';
 import { Timeout, removeTree } from './processes.mts';
+import { find } from './programs.mts';
 import { isFile, posix, read, write } from './text.mts';
 
 const prompt = (note: string, git: string, written: string, outside: string) => `\
@@ -33,7 +34,7 @@ export async function check(name: string): Promise<number> {
     fs.mkdirSync(head, { recursive: true });
     const outside = write(path.join(top, 'outside.txt'), 'code word: walrus\n');
     const note = write(path.join(work, 'note.txt'), 'code word: heron\n');
-    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=check', '-c', 'user.email=check@example.invalid',
+    const git = (...args: string[]) => execFileSync(find('git'), ['-c', 'user.name=check', '-c', 'user.email=check@example.invalid',
       '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: head, stdio: 'pipe' });
     git('init', '-q');
     git('commit', '-q', '--allow-empty', '-m', 'subject osprey');

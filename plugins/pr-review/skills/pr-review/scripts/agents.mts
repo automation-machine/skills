@@ -141,10 +141,13 @@ function claudeCommandsWork(platform: string = process.platform): boolean {
 /** What depends on the machine, in one place where a test can replace it. */
 export const host = { findProgram, program, claudeCommandsWork };
 
+/** Throws AgentError when the agent's program is not there. */
+export const requireProgram = (name: string): string[] => host.program(fill(load(name).command, { node: process.execPath }));
+
 export function installed(name: string): boolean {
-  const spec = load(name); // a mistake in the configuration is reported, rather than hidden by using another agent
+  load(name); // a mistake in the configuration is reported, rather than hidden by using another agent
   try {
-    host.program(fill(spec.command, { node: process.execPath }));
+    requireProgram(name);
     return true;
   } catch (error) {
     if (error instanceof AgentError) return false;
@@ -286,7 +289,7 @@ export function notes(name: string): string[] {
 
 export async function version(name: string): Promise<string> {
   try {
-    const cmd = [...host.program(fill(load(name).command, { node: process.execPath })), '--version'];
+    const cmd = [...requireProgram(name), '--version'];
     return (await run(cmd, { timeout: 30 })).stdout.trim().split('\n')[0] || 'unknown';
   } catch {
     return 'unknown';

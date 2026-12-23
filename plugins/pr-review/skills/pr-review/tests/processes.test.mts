@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import * as agents from '../scripts/agents.mts';
 import { Timeout, pause, removeTree, run } from '../scripts/processes.mts';
 import { read, write } from '../scripts/text.mts';
-import { fakeAgent, temporary, until } from './temporary.mts';
+import { environment, fakeAgent, temporary, until } from './temporary.mts';
 
 const node = process.execPath, windows = process.platform === 'win32';
 const size = (file: string): number => { try { return fs.statSync(file).size; } catch { return 0; } };
@@ -33,6 +33,13 @@ test('arguments and input arrive unchanged, and input is empty by default', asyn
 
 test('a program that does not exist is an error', async () => {
   await assert.rejects(run([path.resolve('no-such-program')]), { code: 'ENOENT' });
+});
+
+test('a program in the directory that a command runs in is not used', async t => {
+  const tmp = temporary(t);
+  environment(t, { NoDefaultCurrentDirectoryInExePath: undefined }); // Claude Code sets it, and it hides the problem
+  for (const name of ['git', 'git.exe']) fs.writeFileSync(path.join(tmp, name), 'planted', { mode: 0o755 });
+  assert.match((await run(['git', '--version'], { cwd: tmp })).stdout, /^git version/);
 });
 
 test('a timeout stops the agent and what it waits for, and keeps what was printed', async t => {

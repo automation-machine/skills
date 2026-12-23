@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { find } from './programs.mts';
 import { WORD, compare, inside, isDirectory, isFile, json, length, lines, posix, read, sorted, strip, write } from './text.mts';
 
 const TEXT = new Set(['.md', '.mdx', '.rst', '.adoc', '.txt']);
@@ -26,7 +27,7 @@ export type OpenspecConfig = { config: string; store: string | null; planning_di
 
 const parts = (file: string): string[] => file.split('/');
 const git = (root: string, ...args: string[]): string =>
-  execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: Infinity });
+  execFileSync(find('git'), args, { cwd: root, encoding: 'utf8', maxBuffer: Infinity });
 
 // ------------------------------------------------------------------ files in a snapshot
 

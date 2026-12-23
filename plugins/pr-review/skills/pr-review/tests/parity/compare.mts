@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { build, dirty, git } from './fixture.mts';
+import { github } from './github.mts';
 
 const here = import.meta.dirname, skill = path.resolve(here, '../..');
 const root = git(skill, ['rev-parse', '--show-toplevel']);
@@ -20,7 +21,8 @@ const python = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 
 const recordings = path.join(here, 'recordings');
 const posix = (p: string) => p.replaceAll('\\', '/');
 
-type Scenario = { name: string; repo: string; args: string[]; env?: Record<string, string> };
+type Scenario = { name: string; repo: string; args: string[]; env?: Record<string, string>;
+  /** Afterwards, post the report with these arguments. */ post?: string[]; /** Both sides change the repository. */ inTurn?: true };
 type Outcome = { code: number | null; files: Map<string, string> };
 
 // ------------------------------------------------------------------ what may differ
@@ -41,7 +43,7 @@ function normalize(text: string, work: string): string {
 const sortKeys = (o: object) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
 
 function canonical(name: string, text: string): string {
-  if (/^(out\/|std|status)/.test(name)) return text.replaceAll('\r\n', '\n');
+  if (/^(out\/|std|status|meta\/builtin-review)/.test(name)) return text.replaceAll('\r\n', '\n');
   if (!name.endsWith('.json')) return text;
   const data = JSON.parse(Buffer.from(text, 'latin1').toString('utf8')); // \u00f8 and ø are the same
   if (name === 'final.json') {
@@ -63,6 +65,7 @@ function snapshotState(dir: string): string {
 // ------------------------------------------------------------------ running
 
 function run(command: string[], s: Scenario, top: string, agents: string): Promise<Outcome> {
+  s = { ...s, env: Object.fromEntries(Object.entries(s.env ?? {}).map(([k, v]) => [k, v.replaceAll('<TOP>', top)])) };
   const env: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(process.env)) if (!k.startsWith('PR_REVIEW_')) env[k] = v;
   Object.assign(env, { PR_REVIEW_AGENTS_DIR: agents, ...s.env });
@@ -86,6 +89,12 @@ function run(command: string[], s: Scenario, top: string, agents: string): Promi
       const errors = Buffer.concat(err).toString('utf8').split(/\r?\n/).filter(l => l && !/Warning: |--trace-warnings/.test(l));
       add('stderr', Buffer.from((errors.some(l => l.startsWith('Traceback')) ? ['CRASH ' + errors.at(-1)] : errors).join('\n')));
       if (fs.existsSync(work)) collect(work, '', files, add);
+      if (s.post) {
+        const { status, stdout, stderr } = spawnSync(command[0]!, [...command.slice(1), '--post-report', path.join(work, 'report.md'), ...s.post],
+          { cwd: s.repo, env });
+        const posted = path.join(top, 'posted.md');
+        add('posting', Buffer.concat([Buffer.from(`${status}\n`), stdout, stderr, fs.existsSync(posted) ? fs.readFileSync(posted) : Buffer.of()]));
+      }
       const report = path.join(work, 'report.md');
       if (fs.existsSync(report)) {
         const digest = JSON.parse(fs.readFileSync(path.join(work, 'final.json'), 'utf8')).report_sha256;
@@ -158,6 +167,24 @@ function scenarios(top: string, history: number): Scenario[] {
   mock('context-source', ['--prepare-only', '--no-auto-context', '--context-source', `billing-service=${path.join(top, 'billing-service')}@main`,
     '--description', path.join(here, 'external.txt')]);
 
+  if (process.platform !== 'win32') { // Windows would start only a gh.exe
+    const { shop, bin, merge } = github(top);
+    const pr = (name: string, args: string[] = [], state: object = {}, more: Partial<Scenario> = {}) => list.push({ name: `pr-${name}`, repo: shop,
+      args: ['7', '--agent', 'mock', ...args], inTurn: true, ...more,
+      env: { PATH: `${bin}:${process.env.PATH}`, FAKE_GH: JSON.stringify({ posted: '<TOP>/posted.md', ...state }), ...more.env } });
+    const head = JSON.parse(fs.readFileSync(path.join(bin, 'github.json'), 'utf8')).pr.headRefOid;
+    pr('open', ['--keep-snapshots']);
+    pr('public', ['--prepare-only'], { visibility: 'PUBLIC' });
+    pr('merged', ['--prepare-only'], { pr: { state: 'MERGED', mergeCommit: { oid: merge } } });
+    pr('lookup-fails', ['--prepare-only'], { down: true });
+    pr('no-time', ['--prepare-only'], {}, { env: { PR_REVIEW_CONTEXT_TIMEOUT: '1' } });
+    pr('other-url', [], { pr: { url: 'https://github.com/acme/Other/pull/7' } }, { args: ['https://github.com/acme/Shop/pull/7/files', '--agent', 'mock'] });
+    pr('moved', ['--parallel'], { moved: true }, { post: ['--approved-head', head] });
+    pr('posted', ['--parallel'], {}, { post: ['--approved-head', head] });
+    pr('posted-wrong-head', ['--only', 'code'], {}, { post: ['--approved-head', 'abc'] });
+    pr('no-remote', ['--prepare-only'], {}, { args: ['--prepare-only', '--remote', 'upstream', '--base', 'main', '--agent', 'mock'] });
+  }
+
   for (const name of fs.existsSync(recordings) ? fs.readdirSync(recordings) : []) {
     const { args } = JSON.parse(fs.readFileSync(path.join(recordings, name, 'review.json'), 'utf8'));
     list.push({ name: `recorded-${name}`, repo: root, args: ['--agent', `replay-${name}`, ...args] });
@@ -215,10 +242,13 @@ async function main(): Promise<number> {
   const agents = configureAgents(path.join(top, 'agents'));
   const todo = scenarios(top, Number(values.history)).filter(s => new RegExp(values.only!).test(s.name));
   const total = todo.length;
-  let different = 0;
+  let different = 0, turn: Promise<unknown> = Promise.resolve();
+  const next = <T,>(work: () => Promise<T>): Promise<T> => { const result = turn.then(work); turn = result; return result; };
   await Promise.all(Array.from({ length: Number(values.jobs) }, async () => {
     for (let s = todo.shift(); s; s = todo.shift()) {
-      const [a, b] = await Promise.all([run(left, s, path.join(top, 'work', s.name, 'l'), agents), run(right, s, path.join(top, 'work', s.name, 'r'), agents)]);
+      const side = (command: string[], name: string) => run(command, s!, path.join(top, 'work', s!.name, name), agents);
+      const [a, b] = s.inTurn ? await next(async () => [await side(left, 'l'), await side(right, 'r')] as const)
+        : await Promise.all([side(left, 'l'), side(right, 'r')]);
       const found = differences(a, b);
       if (found.length) different++;
       console.log(`${found.length ? 'DIFF' : 'same'} ${s.name} (exit ${a.code}, ${a.files.size} files)`);

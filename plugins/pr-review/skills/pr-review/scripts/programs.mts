@@ -35,3 +35,13 @@ export function onPath(command: string): string | null {
   }
   return null;
 }
+
+/**
+ * The full path of a program to start. Always start one by this: given a bare name, Windows takes a git.exe in the
+ * directory it is started in, which may hold reviewed files.
+ */
+export function find(command: string): string {
+  const file = onPath(command);
+  if (!file) throw Object.assign(new Error(`${command} was not found on PATH`), { code: 'ENOENT', syscall: 'spawn' });
+  return file;
+}

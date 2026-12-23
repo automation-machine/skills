@@ -1,6 +1,7 @@
 // What a review has to read: leave generated files out, and split a large change into parts.
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import { find } from './programs.mts';
 import { compare } from './text.mts';
 
 /** About 40,000 tokens of diff, which leaves a reviewer room to read the surrounding code. */
@@ -17,7 +18,7 @@ const LOCKFILES = new Set([
 
 /** Files the target branch marks `linguist-generated`, and other lockfiles. `-linguist-generated` keeps a lockfile in. */
 export function generatedPaths(base: string, paths: string[]): { declared: Set<string>; lockfiles: Set<string> } {
-  const fields = execFileSync('git', ['check-attr', '-z', '--stdin', 'linguist-generated'],
+  const fields = execFileSync(find('git'), ['check-attr', '-z', '--stdin', 'linguist-generated'],
     { cwd: base, input: paths.join('\0'), encoding: 'utf8', maxBuffer: Infinity }).split('\0');
   const marked = new Map<string, string>();
   for (let i = 0; i + 2 < fields.length; i += 3) marked.set(fields[i]!, fields[i + 2]!);

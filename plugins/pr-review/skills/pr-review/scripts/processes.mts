@@ -6,6 +6,7 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { find } from './programs.mts';
 import { decode } from './text.mts';
 
 const windows = process.platform === 'win32';
@@ -13,7 +14,7 @@ const windows = process.platform === 'win32';
 const DRAIN = 5_000;
 
 export type Result = { code: number; stdout: string; stderr: string };
-export type Options = { timeout?: number; env?: NodeJS.ProcessEnv; cwd?: string; log?: string; input?: string };
+export type Options = { timeout?: number; env?: NodeJS.ProcessEnv; cwd?: string; log?: string; input?: string; terminal?: boolean };
 
 /** The review was interrupted; nothing more is started. */
 export class Stopped extends Error {
@@ -38,7 +39,7 @@ let stopping = false;
 function kill(child: ChildProcess): void {
   if (child.pid === undefined) return;
   if (!windows) {
-    try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ }
+    try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); } // it has no group of its own, or is gone
   } else if (child.exitCode === null && child.signalCode === null) { // else the ID may belong to another process
     const taskkill = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
     spawnSync(taskkill, ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore', windowsHide: true, timeout: 10_000 });
@@ -48,14 +49,17 @@ function kill(child: ChildProcess): void {
 
 /**
  * Run a command without a shell. `timeout` is in seconds. With `log`, all output goes to that file as it is written.
+ * `terminal` lets the command ask for a password on ours; stopping it then does not stop what it has started.
  * Throws Timeout, Stopped, or the system's error when the command cannot be started.
  */
-export function run(cmd: string[], { timeout, env, cwd, log, input }: Options = {}): Promise<Result> {
+export function run(cmd: string[], { timeout, env, cwd, log, input, terminal = false }: Options = {}): Promise<Result> {
   if (stopping) return Promise.reject(new Stopped());
+  let program: string;
+  try { program = find(cmd[0]!); } catch (error) { return Promise.reject(error); }
   const file = log === undefined ? 'pipe' : fs.openSync(log, 'w');
   return new Promise<Result>((resolve, reject) => {
-    const child = spawn(cmd[0]!, cmd.slice(1), {
-      env, cwd, stdio: [input === undefined ? 'ignore' : 'pipe', file, file], detached: !windows, windowsHide: true });
+    const child = spawn(program, cmd.slice(1), {
+      env, cwd, stdio: [input === undefined ? 'ignore' : 'pipe', file, file], detached: !windows && !terminal, windowsHide: true });
     running.add(child);
     const out: Buffer[] = [], err: Buffer[] = [];
     let expired = false, timer: NodeJS.Timeout | undefined, drain: NodeJS.Timeout | undefined;

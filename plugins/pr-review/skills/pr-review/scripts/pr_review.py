@@ -1795,11 +1795,11 @@ def post(ws: Workspace, report: Path) -> None:
 
 
 def skill_digest() -> str:
-    files = sorted(p for p in SKILL_DIR.rglob('*') if p.is_file() and
-                   '__pycache__' not in p.parts and 'tests' not in p.parts and p.suffix in ('.md', '.py', '.json'))
+    names = sorted(name for name in (p.relative_to(SKILL_DIR).as_posix() for p in SKILL_DIR.rglob('*') if p.is_file())
+                   if name.endswith(('.md', '.py', '.mts', '.json')) and not {'__pycache__', 'tests'} & set(name.split('/')))
     digest = hashlib.sha256()
-    for p in files:
-        digest.update(str(p.relative_to(SKILL_DIR)).encode() + b'\0' + p.read_bytes())
+    for name in names:
+        digest.update(name.encode() + b'\0' + (SKILL_DIR / name).read_bytes())
     return digest.hexdigest()
 
 
