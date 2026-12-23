@@ -12,6 +12,9 @@ import re
 import sys
 from pathlib import Path
 
+if sys.argv[1] == "--built-in-review":
+    print("Built-in review (mock)\n\n- src/app.py:2 [P1] Slicing drops one element too many when the list is short.")
+    sys.exit(0)
 prompt_path = Path(sys.argv[1])
 prompt = prompt_path.read_text(encoding="utf-8")
 stage = prompt_path.stem
@@ -23,6 +26,9 @@ if repairing:
         sys.exit(0)
     stage = stage.removesuffix('.repair')
 
+if 'Invoke the `mock-review` skill' in prompt and os.environ.get('PR_REVIEW_MOCK_NO_SKILL'):
+    print('SKILL UNAVAILABLE')
+    sys.exit(0)
 if stage == os.environ.get('PR_REVIEW_MOCK_ERROR_OUTPUT_STAGE'):
     print('WARNING: sandbox setup\nError: failed to initialize client: Read-only file system (os error 30)')
     sys.exit(0)

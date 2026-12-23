@@ -1,6 +1,6 @@
 # pr-review
 
-Intent-aware, static review of pull requests and local changes. Works with Claude Code, Codex CLI and GitHub Copilot CLI.
+Intent-aware, static review of pull requests and local changes. Works with Claude Code, Codex CLI, GitHub Copilot CLI and [agents you add](#add-an-agent).
 
 An intent reviewer and a code reviewer run independently in fresh processes. A blinded judge checks findings, with at most one rebuttal round. A deterministic rule derives dispositions from model judgments; reports remain advisory.
 
@@ -10,7 +10,7 @@ The code reviewer assesses correctness, security and maintainability. Alongside 
 
 A `maintainability` finding must connect an introduced or worsened structure to a maintenance task grounded in current needs, demonstrate its cost and suggest a proportionate improvement. Code smells and metrics alone are insufficient. Maintenance cost alone is low impact (optional) or medium impact (should fix when confirmed and introduced); behavioral defects and accepted-rule violations retain their existing types and impact criteria. The judge independently challenges the maintenance scenario and cost. Coverage records the scenarios assessed under the applicable artifact checks.
 
-These checks belong to the existing code review stage. The skill name, two-reviewer structure, intent-first gate and disposition algorithm remain unchanged. An explicitly selected built-in reviewer (`--code-review builtin`) uses its CLI's own checks; normalizing its output does not establish that this rubric was applied.
+Where an agent has a code reviewer of its own that is used instead (see [Review engines](#review-engines-and-controls)), that reviewer applies its own checks, and this rubric is not established.
 
 ## What intent review checks
 
@@ -43,7 +43,7 @@ flowchart TD
     JG -->|"confirmed, and still introduced,<br/>high or critical"| X["Stop: resolve intent first<br/>code review and --external skipped,<br/>report incomplete"]
     G -->|no| K((" "))
     JG -->|otherwise| K
-    K --> C["Code reviewer<br/>correctness, security, maintainability<br/>a large change: one reviewer per part, up to --max-parts<br/>with --code-review builtin: Codex's own review,<br/>converted to findings"]
+    K --> C["Code reviewer<br/>correctness, security, maintainability<br/>a large change: one reviewer per part, up to --max-parts<br/>by the agent's own reviewer where it has one"]
     K -.->|"only with --external FILE"| E["Another review you supply<br/>e.g. a /review or review bot comment,<br/>converted to findings"]
     I -->|"its other findings, even after a stop"| J1
     C & E --> J1["Judge, round 1: every finding not judged yet<br/>blinded, shuffled, tries to refute"]
@@ -135,7 +135,7 @@ python3 <skill-dir>/scripts/pr_review.py --agent mock --base main
 
 Without a PR or `--head`, local review includes staged, unstaged and untracked changes. Ignored files are not included. Local refs are used as supplied; refresh them before review when current upstream context is needed. PR mode fetches the target and head, checks their initial consistency, and rechecks the live head before writing the report. For a merged pull request, the base is the target branch as it was at the merge (the merge commit's first parent), because the current tip already contains the change and any later fixes. Pass `--base` to override. Fetches do not import remote tags.
 
-Requirements: Python 3.9+, Git, and one authenticated agent CLI; `gh` is also needed for PRs and posting. `--agent mock` exercises mechanics with canned findings, not a real review.
+Requirements: Python 3.9+, Git, and one authenticated agent CLI. The pipeline runs from Bash and PowerShell alike; `gh` is also needed for PRs and posting. `--agent mock` exercises mechanics with canned findings, not a real review.
 
 ## Discovering governing context
 
@@ -186,7 +186,7 @@ The revision resolves to a commit and is copied under `sources/`; `final.json` r
 
 Like a human reviewer, a reviewer judges the change on the evidence available. Unavailable governing context (`missing_context`) and checks the reviewer could not establish (`not-checked` coverage) are limitations, not incompleteness: most gaps leave the conclusions intact. When a gap could hide a high or critical problem, the reviewer reports a `question` finding with that impact, and the judge verifies it like any other finding. A confirmed one needs a decision; an unverified one is a serious concern. Either holds approval, so only material gaps do. An approval reached with limitations says so in the headline ("Limitations apply; see below."), so the gaps cannot be missed.
 
-Each reviewer also accounts for every changed file, except the [generated files that are left out](#large-changes): read, or not read with a reason. A file left unread with a reason is a limitation. A file the reviewer does not mention makes the review incomplete, so a skipped file cannot pass as reviewed. A built-in reviewer (`--code-review builtin`) does not state which files it read; that is a limitation. The report states how many files each reviewer read, and `final.json` lists them under `file_coverage`. This is the reviewer's own account: it exposes files that were passed over, but does not prove how carefully the others were read.
+Each reviewer also accounts for every changed file, except the [generated files that are left out](#large-changes): read, or not read with a reason. A file left unread with a reason is a limitation. A file the reviewer does not mention makes the review incomplete, so a skipped file cannot pass as reviewed. Codex's built-in reviewer (`--code-review builtin`) does not state which files it read; that is a limitation. The report states how many files each reviewer read, and `final.json` lists them under `file_coverage`. This is the reviewer's own account: it exposes files that were passed over, but does not prove how carefully the others were read.
 
 Before version 1.3, every missing source and `not-checked` check made the review incomplete. Since version 1.3 the review stays complete and the gap is reported, because in practice almost every run was incomplete and could never recommend approval, even when the gap was immaterial.
 
@@ -220,7 +220,7 @@ Each run prints `WORKDIR <path>` and `REPORT <path>`. The workspace retains:
 | `meta/artifacts.json`, `meta/files-index.txt` | Composable artifact classifications and complete target file inventory |
 | `meta/sources.json`, `sources/` | Explicit and automatic external source identities (path, ref, commit) and pinned snapshots |
 | `base/`, `before/`, `head/` | Current target policy, merge-base behavior, and proposed state (deleted after the run unless `--keep-snapshots`) |
-| `templates/`, `runner/`, `prompts/`, `inputs/`, `out/`, `parsed/`, `status.txt` | Pinned prompts and adapter, stage inputs, responses and progress |
+| `templates/`, `runner/`, `prompts/`, `inputs/`, `out/`, `parsed/`, `status.txt` | Pinned prompts and git wrapper, stage inputs, responses and progress |
 
 The source checkout, index, local branches and worktree registrations remain intact. Independent review clones share the source object database read-only, so retain the source repository and its objects for later history inspection. After the run, the `base/`, `before/`, `head/` and `sources/` checkouts are deleted; `meta/`, the prompts, stage outputs, `report.md` and `final.json` stay. A checkout that cannot be deleted is named in `status.txt`. Pass `--keep-snapshots` to keep the checkouts, for example to inspect evidence. `--prepare-only` always keeps them. Delete old work directories under `$PR_REVIEW_WORKDIR` (default: the system temp directory's `pr-review/`) when you no longer need their reports.
 
@@ -228,7 +228,18 @@ Exit codes: `0` means a complete advisory report (which may contain blocking fin
 
 ## Review engines and controls
 
-`--code-review own` is the default. `auto` currently means the same. Explicit `builtin` tries Codex's reviewer against the pinned base, normalizes output and falls back with a note on failure. Claude's installed `/code-review` plugin is PR-oriented and is not used as a local snapshot adapter. Built-in adapters must be validated with controlled fixtures before enabling them automatically.
+Every agent does intent review, judging and rebuttal with the pipeline's own prompts. For code review, some agents have a reviewer of their own:
+
+| Agent | `--code-review auto` (default) | `builtin` | `own` |
+|---|---|---|---|
+| Claude Code | `/code-review` | `/code-review` | the pipeline's prompt |
+| Codex | the pipeline's prompt | `codex exec review` | the pipeline's prompt |
+| Copilot | the pipeline's prompt | the pipeline's prompt | the pipeline's prompt |
+
+- **`/code-review`** runs inside the isolated code review stage. The stage gives it the prepared diff, converts its findings and accounts for the files that were read. A [large change](#large-changes) is divided as usual, with one `/code-review` per part.
+- **`codex exec review`** reviews the whole change, and a second call converts its text.
+- **When an agent's own reviewer gives no result**, the pipeline's prompt takes over, and "Review context" says so. `final.json` records what was used under `code_review`.
+- The judge checks the findings in the same way, whoever wrote them.
 
 A stage that exceeds `--timeout` is stopped together with every process it started; interrupting the pipeline stops all running stages the same way.
 
@@ -238,18 +249,67 @@ Use `--intent-agent`, `--code-agent`, `--judge-agent`, `--only`, `--parallel`, `
 
 Environment defaults: `PR_REVIEW_AGENT`, `PR_REVIEW_CODE_REVIEW`, `PR_REVIEW_TIMEOUT`, `PR_REVIEW_RETRIES`, `PR_REVIEW_JUDGE_BATCH`, `PR_REVIEW_WORKDIR`. Model overrides: `PR_REVIEW_CLAUDE_MODEL`, `PR_REVIEW_CODEX_MODEL`, `PR_REVIEW_COPILOT_MODEL`. Effort overrides: `PR_REVIEW_CLAUDE_EFFORT`, `PR_REVIEW_CODEX_EFFORT`, `PR_REVIEW_COPILOT_EFFORT` (a lowercase level the CLI accepts, such as `medium`; passed as `--effort`, `model_reasoning_effort` and `--reasoning-effort`). Codex stages ignore user config, so set its model and effort here rather than in `~/.codex/config.toml`. `final.json` records each CLI's model and effort. `PR_REVIEW_<CLI>_ARGS` replaces that CLI's permission arguments entirely but keeps the model and effort overrides; use only for a deliberately controlled adapter configuration. Arguments may contain sensitive settings and are not recorded.
 
-Codex stages ignore user config/rules, use a read-only sandbox and request high reasoning effort unless `PR_REVIEW_CODEX_EFFORT` says otherwise. Claude stages are [isolated](#isolation-of-claude) from your settings and from files outside the work directory. Copilot disables custom instructions and built-in MCP servers and denies writes. Copilot reviewers may run only `grep`, `ls`, `cat`, `head`, `tail`, `wc` and `runner/git-ro.sh`; Claude reviewers `runner/git-ro.sh` and read-only commands inside the work directory. `git-ro.sh` is a git wrapper limited to history commands that accepts only options known to be harmless, written in full. Options that write files, run programs or read files outside the snapshot (`--output`, external diff, textconv, `--no-index`) are refused. It works only on the review snapshots (`-C base`, `head`, `before` or `sources/<name>`) and points git at the snapshot's own `.git`, so a repository planted inside the PR's files is never used. Plain `git` and `rg` (`--pre` runs a program) are not allowed; custom server permissions depend on the CLI. CLI permissions vary in strength and version; prompts alone do not enforce isolation. Some CLIs may still load instruction files while reading snapshots. The judge cannot recover findings a reviewer never produced.
+How strictly an agent is kept to reading depends on its CLI:
+
+- **Claude Code** is [isolated](#isolation-of-claude) from your settings and from files outside the work directory.
+- **Codex** ignores your config and rules and runs in a read-only sandbox. It cannot write, but it can read other files on the machine.
+- **Copilot** loads no custom instructions or built-in MCP servers, is denied writes, and may run only `grep`, `ls`, `cat`, `head`, `tail`, `wc` and the git wrapper.
+- **An agent you add** is restricted only by the arguments you give it. The report says so.
+
+Reviewers run git through `git_ro.py`, a wrapper limited to history commands that accepts only options known to be harmless, written in full. Options that write files, run programs or read files outside the snapshot (`--output`, external diff, textconv, `--no-index`) are refused. It works only on the review snapshots (`-C base`, `head`, `before` or `sources/<name>`) and points git at the snapshot's own `.git`, so a repository planted inside the PR's files is never used. Prompts alone do not enforce isolation, and some CLIs may still load instruction files while reading snapshots. The judge cannot recover findings a reviewer never produced.
+
+### Add an agent
+
+An agent is a JSON file. Those that come with the skill are in [`agent-configs/`](agent-configs/). Put your own in `~/.config/pr-review/agents/<name>.json` (or the directory in `PR_REVIEW_AGENTS_DIR`, an absolute path), and use it with `--agent <name>` or for one stage, such as `--judge-agent <name>`. Agents are never read from the reviewed repository, because they name programs to run.
+
+The agent must be able to read files by itself, run without questions, and follow a prompt of several thousand words to an exact JSON answer. A plain chat model cannot do that.
+
+The smallest one changes the model of a known agent. The model's name is the one that the CLI uses:
+
+```json
+{"extends": "copilot", "default_model": "<model name>"}
+```
+
+A new one says how to start the CLI:
+
+```json
+{
+  "command": "my-agent",
+  "run": ["--non-interactive", "{permissions}", "{options}", "{instruction}"],
+  "permissions": ["--read-only"],
+  "model": ["--model", "{model}"]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `command` | The program, found on `PATH` or given as an absolute path. It is started without a shell |
+| `run` | Its arguments. `{instruction}` is one sentence that says which file to read and follow; `{prompt_file}` is the path of that file and `{prompt}` its text |
+| `permissions` | Arguments that take the place of `{permissions}`. `{workdir}` is the work directory and `{git}` the git wrapper. `windows_permissions` are added on Windows. `stage_permissions` are added except when `code_review` is a skill |
+| `model`, `effort` | Arguments that take the place of `{options}` when a model or effort is chosen, with `{model}` and `{effort}` |
+| `default_model`, `default_effort` | Used when nothing else is chosen |
+| `answer` | `stdout` (default), or `file` when the CLI writes its answer to `{answer_file}` |
+| `env` | Environment variables. `keep_github_token: true` lets the agent see `GH_TOKEN` and `GITHUB_TOKEN` |
+| `git` | `script` when permission rules can name only one program (needs a POSIX shell); otherwise leave it out |
+| `code_review` | The agent's own reviewer: a `label` for the report, and either `skill` with `arguments` (a skill the agent can start by itself, plus the `permissions` it needs) or `run` (a command that reviews against the commit `{base}`). `default: true` makes `auto` use it |
+| `extends` | Another agent whose fields apply where this one has none. A file named like a bundled agent replaces it, and may extend it |
+
+Then test it. This makes one short call and shows whether the agent can read the work directory and Git history, and whether it was kept from writing and from other files:
+
+```sh
+python3 <skill-dir>/scripts/pr_review.py --check-agent my-agent
+```
 
 ### Isolation of Claude
 
 A reviewed change is untrusted text that may try to steer the reviewer. Each Claude stage therefore runs with `--restricted` and `--safe-mode`:
 
 - **Files:** `Read`, `Grep`, `Glob` and Bash commands reach only the work directory. Symbolic links in the snapshots are checked out as text (for every agent), so a link cannot lead out of it.
-- **Instructions:** no `CLAUDE.md`, memory, hooks, plugins, skills or MCP servers are loaded, neither yours nor any in the reviewed change. Rules that should govern a review belong in the target branch, where reviewers read them as documents.
-- **Tools:** only `Read`, `Grep`, `Glob` and Bash exist. Whatever would need approval is denied.
+- **Instructions:** no `CLAUDE.md`, memory, hooks, plugins, skills or MCP servers are loaded, neither yours nor any in the reviewed change. The one exception is Claude Code's own `/code-review` in the code review stage. Rules that should govern a review belong in the target branch, where reviewers read them as documents.
+- **Tools:** only `Read`, `Grep`, `Glob` and Bash exist, and `Skill` for `/code-review`. Whatever would need approval is denied.
 - **Secrets:** commands do not get the sign-in token, and the reviewer process does not get `GH_TOKEN` or `GITHUB_TOKEN`. On Linux this needs `bubblewrap` and `socat` (`sudo apt-get install bubblewrap socat`). Without them Claude reviewers get no Bash, so they cannot read Git history; the review still runs, and "Review context" says so.
 
-Your `settings.json` is ignored too, including a model, `env` or `apiKeyHelper` set there. Choose the model with `--review-model` or `PR_REVIEW_CLAUDE_MODEL`, and set provider variables in the environment. An older Claude Code that does not know these options fails with "unknown option" instead of running without isolation; update it. The setup was tested with 2.1.355. `PR_REVIEW_CLAUDE_ARGS` replaces the command-line options, and with them most of this protection.
+Your `settings.json` is ignored too, including a model, `env` or `apiKeyHelper` set there. Choose the model with `--review-model` or `PR_REVIEW_CLAUDE_MODEL`, and set provider variables in the environment. An older Claude Code that does not know these options fails with "unknown option" instead of running without isolation; update it. The setup was tested with 2.1.356. `PR_REVIEW_CLAUDE_ARGS` replaces the command-line options, and with them most of this protection.
 
 This is enforced by Claude Code, not by the operating system. A change can still try to influence the reviewer's judgment, so a human decides what to merge.
 
@@ -276,7 +336,7 @@ Each stage then starts its own CLI process with read-only permissions. These set
 
 A host that cannot start the pipeline reports the denied step and stops. It does not review the change itself.
 
-On Windows, run the Python launcher from the repository root in PowerShell or Git Bash. Use a Windows Python installation (`python`; `python3` is often only a Microsoft Store shortcut) and put Git for Windows on `PATH`. The launcher selects the Bash installed alongside Git, even when Windows also provides a WSL Bash shim. The reviewer CLI must be available to Git Bash. The headless reviewer still needs read access to the review snapshot under its configured sandbox. If that access is denied, check the per-stage log and the host sandbox setup before retrying.
+On Windows, run the Python launcher from the repository root in PowerShell or Git Bash. Use a Windows Python installation (`python`; `python3` is often only a Microsoft Store shortcut) and put Git for Windows on `PATH`. The pipeline itself needs no Bash, but Claude Code uses the Bash that comes with Git for Windows. A CLI installed by npm is started through Node, not through its batch file. The headless reviewer still needs read access to the review snapshot under its configured sandbox. If that access is denied, check the per-stage log and the host sandbox setup before retrying.
 
 On an [MXC-compatible Windows host](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility), use MXC if the legacy sandbox denies access to the review snapshot. This PowerShell example selects MXC for one review and keeps the Codex reviewers read-only. Replace `294` with the PR number and adjust the skill path if needed.
 
@@ -300,7 +360,7 @@ The pipeline can review a PR in CI. This workflow starts when someone adds the l
 
 1. Run `claude setup-token` on your own machine and save the token, on one line without spaces, as the repository secret `CLAUDE_CODE_OAUTH_TOKEN`. Reviews then use your Claude subscription and count toward its usage limits. For an API key or another agent, see [Sign-in for each agent](#sign-in-for-each-agent).
 2. Create the label `pr-review`.
-3. Save the workflow as `.github/workflows/pr-review.yml` on the default branch. Replace `<commit SHA>` with a full commit SHA of this repository that has skill version 1.7.4 or later.
+3. Save the workflow as `.github/workflows/pr-review.yml` on the default branch. Replace `<commit SHA>` with a full commit SHA of this repository that has skill version 1.13.0 or later.
 
 ```yaml
 name: PR review
@@ -420,13 +480,12 @@ This checks report integrity, completeness, repository identity and current PR h
 
 ## Validation and evaluation
 
-Testing happens at three levels, from cheapest to most expensive. Run the first two levels for every change. Run the third after changes to the prompts, `agent.sh`, output validation or completion rules. Documentation-only changes do not need a live run. Record what you ran in the pull request description, with each run's `skill_digest` from `final.json`.
+Testing happens at three levels, from cheapest to most expensive. Run the first two levels for every change. Run the third after changes to the prompts, `agents.py`, an agent configuration, output validation or completion rules. Documentation-only changes do not need a live run. Record what you ran in the pull request description, with each run's `skill_digest` from `final.json`.
 
 ### 1. Mock run and preparation (no tokens)
 
 ```sh
 python3 -m unittest discover -s <skill-dir>/tests -v   # decisions, regressions, and README flows against the code
-bash -n <skill-dir>/scripts/*.sh
 # From the repository under review: the whole pipeline with canned findings, no agents
 python3 <skill-dir>/scripts/pr_review.py --agent mock --base main --workdir /tmp/pr-review-mock
 # Real fetch, snapshots, discovery and store routing, no agents
@@ -440,17 +499,16 @@ The mock run exercises every stage, validation and report rendering, including a
 
 Mock runs do not establish real-world review accuracy.
 
-### 2. Adapter smoke test (a few tokens per CLI)
+### 2. Agent check (a few tokens per CLI)
 
-Check that each CLI answers through the adapter with the intended model and effort:
+Check that each CLI answers with the intended model and effort, can read what it needs, and is kept from the rest:
 
 ```sh
-d=$(mktemp -d); echo 'Reply with exactly the word: pong' > "$d/prompt.md"
 PR_REVIEW_CODEX_MODEL=gpt-6.1-sol PR_REVIEW_CODEX_EFFORT=medium \
-  bash <skill-dir>/scripts/agent.sh prompt codex "$d" "$d/prompt.md" "$d/out.txt" && cat "$d/out.txt"
+  python3 <skill-dir>/scripts/pr_review.py --check-agent codex
 ```
 
-Repeat with `claude` and `copilot` and their `PR_REVIEW_<CLI>_MODEL` and `PR_REVIEW_<CLI>_EFFORT` variables. Codex logs its model and effort in `out.txt.log`. Copilot's output must be the answer alone.
+Repeat with `claude` and `copilot` and their `PR_REVIEW_<CLI>_MODEL` and `PR_REVIEW_<CLI>_EFFORT` variables.
 
 ### 3. Real-PR trial (several reviews)
 

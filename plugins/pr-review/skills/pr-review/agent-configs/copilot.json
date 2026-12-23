@@ -1,0 +1,14 @@
+{
+  "command": "copilot",
+  "run": ["-p", "{instruction}", "--silent", "{permissions}", "{options}"],
+  "permissions": [
+    "--add-dir", "{workdir}", "--no-custom-instructions", "--disable-builtin-mcps",
+    "--allow-tool", "shell({git})", "--allow-tool", "shell(ls)", "--allow-tool", "shell(cat)",
+    "--allow-tool", "shell(grep)", "--allow-tool", "shell(head)", "--allow-tool", "shell(tail)",
+    "--allow-tool", "shell(wc)", "--deny-tool", "write"
+  ],
+  "model": ["--model", "{model}"],
+  "effort": ["--reasoning-effort", "{effort}"],
+  "keep_github_token": true,
+  "git": "script"
+}

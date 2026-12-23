@@ -1,7 +1,7 @@
 ---
 name: pr-review
 metadata:
-  version: "1.12.0"
+  version: "1.13.0"
   category: Coding
 description: Intent-aware review of a pull request or of local changes, with independent reviewers and a blinded judge, each in a fresh agent process. Checks intent, architecture, evidence and documentation alongside correctness, security and maintainability. Use when the user explicitly asks for /pr-review or $pr-review. With a PR number or URL it reviews that PR; without one it reviews the local working tree, including uncommitted changes, against the default branch.
 ---
@@ -20,7 +20,7 @@ This session may be the one that wrote the code. It only starts the pipeline and
 
 ## Run it
 
-Arguments: `$ARGUMENTS`. If that appears literally as `$ARGUMENTS`, take them from the user's message. Pass them through unchanged, and add `--agent <this CLI>` (`claude`, `codex` or `copilot`) unless the user chose an agent. Common requests:
+Arguments: `$ARGUMENTS`. If that appears literally as `$ARGUMENTS`, take them from the user's message. Pass them through unchanged, and add `--agent <this CLI>` (`claude`, `codex` or `copilot`) unless the user chose an agent. An agent the user configured (see "Add an agent" in `README.md`) works the same way. Common requests:
 
 | The user asks for | Arguments |
 |---|---|
@@ -32,6 +32,8 @@ Arguments: `$ARGUMENTS`. If that appears literally as `$ARGUMENTS`, take them fr
 | Check another review's findings (a `/review`, another review tool or a colleague) | `--external <file with that review>` |
 | A very large change, with fewer or more code reviewers | `--max-parts <n>` (default 8; each one uses the tokens of a full code review) |
 | Lockfiles and generated files too | `--include-generated` |
+| The pipeline's own code reviewer instead of Claude's `/code-review` | `--code-review own` |
+| Test an agent before using it | `--check-agent <name>`: prints the result and starts no review |
 | A faster review that always runs the code review too (uses more tokens) | `--parallel` |
 
 Run the review without posting. Posting submits the whole `report.md` as one review comment, so present that report as the proposed comment and obtain approval before any GitHub submission, following the host workspace's coordination rules. After approval, post the same report without rerunning reviewers:
@@ -42,7 +44,7 @@ python3 "<skill-dir>/scripts/pr_review.py" --post-report "<workdir>/report.md" -
 
 The posting command verifies the report hash, repository and live PR head. It refuses an incomplete report; add `--allow-incomplete` only when the user approved posting it with its incomplete headline (for example a confirmed intent problem that stopped the review). If the user approves only selected findings, present that exact subset separately and use the host's GitHub tools; never post the full report on subset approval.
 
-On Windows, run these commands in Git Bash and use `python` instead of `python3`: there `python3` is often only a Microsoft Store shortcut that prints a message and exits.
+On Windows, run the commands below in Git Bash (or start the same script in the background from PowerShell) and use `python` instead of `python3`: there `python3` is often only a Microsoft Store shortcut that prints a message and exits.
 
 The review takes several minutes. Start it in the background from the repository root, with the absolute path of the directory containing this file:
 

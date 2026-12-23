@@ -1,0 +1,26 @@
+{
+  "command": "claude",
+  "run": ["-p", "{instruction}", "--output-format", "text", "{permissions}", "{options}"],
+  "permissions": [
+    "--restricted", "--safe-mode", "--no-session-persistence",
+    "--permission-mode", "manual", "--permission-prompts", "none",
+    "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}",
+    "--allowedTools", "Read", "Grep", "Glob", "Bash({git}:*)", "Skill(code-review)"
+  ],
+  "stage_permissions": ["--disable-slash-commands", "--tools", "Read,Grep,Glob,Bash"],
+  "model": ["--model", "{model}"],
+  "effort": ["--effort", "{effort}"],
+  "env": {
+    "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1"
+  },
+  "linux_sandbox": "claude",
+  "code_review": {
+    "label": "Claude Code /code-review",
+    "skill": "code-review",
+    "arguments": "medium",
+    "permissions": ["--tools", "Read,Grep,Glob,Bash,Skill"],
+    "default": true
+  }
+}

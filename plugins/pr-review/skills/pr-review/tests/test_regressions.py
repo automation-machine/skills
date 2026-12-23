@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 SKILL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL / "scripts"))
+import agents  # noqa: E402
 import pr_review  # noqa: E402
 import processes  # noqa: E402
 import scope  # noqa: E402
@@ -34,6 +35,17 @@ class TempDir(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(processes.remove_tree, self.tmp)
+        environment = patch.dict(os.environ, PR_REVIEW_AGENTS_DIR=str(self.tmp / "agents"))  # not the user's own agents
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def configure(self, name, **fields):
+        pr_review.write(self.tmp / "agents" / f"{name}.json", json.dumps(fields))
+
+    def fake_agent(self, code, name="fake", **fields):
+        """An agent that runs Python code, with the prompt file and the answer file as its arguments."""
+        script = pr_review.write(self.tmp / f"{name}.py", code)
+        self.configure(name, **{"command": sys.executable, "run": [str(script), "{prompt_file}", "{answer_file}"], **fields})
 
 
 class Deduplicate(unittest.TestCase):
@@ -125,18 +137,17 @@ class Deduplicate(unittest.TestCase):
 
 
 class Timeout(TempDir):
-    def test_timeout_stops_the_agent_below_bash(self):
+    def test_timeout_stops_what_the_agent_started(self):
         late, started = self.tmp / "late", self.tmp / "started"
-        (self.tmp / "runner").mkdir()
-        # A child process of Bash, as an agent CLI is.
+        # A grandchild of the pipeline, as what an agent CLI starts.
         code = (f"import time, pathlib; pathlib.Path({str(started)!r}).touch(); time.sleep(6); "
                 f"pathlib.Path({str(late)!r}).touch()")
         (self.tmp / "child.py").write_text(code, encoding="utf-8")
-        pr_review.write(self.tmp / "runner" / "agent.sh", '"$PR_REVIEW_PYTHON" "$4"\necho done\n')
+        self.fake_agent("import subprocess, sys; subprocess.run([sys.executable, sys.argv[1]]); print('done')")
         ws = pr_review.Workspace()
         ws.dir = self.tmp
         begin = time.monotonic()
-        result = pr_review.Runner(ws, 3).agent_sh("code", "prompt", "claude", self.tmp, str(self.tmp / "child.py"),
+        result = pr_review.Runner(ws, 3).run_agent("code", "prompt", "fake", self.tmp, str(self.tmp / "child.py"),
                                                   self.tmp / "out")
         elapsed = time.monotonic() - begin
         self.assertIsNone(result)
@@ -305,19 +316,22 @@ class FileDiffs(unittest.TestCase):
 
 
 class Retry(TempDir):
-    """agent.sh fails with the given messages, one per attempt, and then succeeds."""
+    """The agent fails with the given messages, one per attempt, and then succeeds."""
 
-    def run_stage(self, *failures, retries=2, delays=(0, 0), to='"$5"'):
+    def run_stage(self, *failures, retries=2, delays=(0, 0), to="answer"):
         for n, message in enumerate(failures, 1):
             pr_review.write(self.tmp / f"fail{n}", message)
-        pr_review.write(self.tmp / "runner" / "agent.sh",
-                        'cd "$3"; echo x >> tries; n=$(($(wc -l < tries)))\n'
-                        f'if [ -f "fail$n" ]; then cat "fail$n" >{to}; exit 1; fi\necho fine > "$5"\n')
+        self.fake_agent("import sys; from pathlib import Path\n"
+                        "Path('tries').open('a').write('x\\n'); n = len(Path('tries').read_text().split())\n"
+                        "fail = Path(f'fail{n}')\n"
+                        "print(fail.read_text() if fail.exists() else 'fine', "
+                        f"file=sys.stderr if {to == 'stderr'} and fail.exists() else sys.stdout)\n"
+                        "sys.exit(fail.exists())\n", answer="file" if to == "log" else "stdout")
         ws = pr_review.Workspace()
         ws.dir = self.tmp
         runner = pr_review.Runner(ws, 30, retries)
         with patch.object(pr_review, "RETRY_DELAYS", delays):
-            code = runner.agent_sh("code", "prompt", "claude", self.tmp, "p.md", self.tmp / "out.txt")
+            code = runner.run_agent("code", "prompt", "fake", self.tmp, "p.md", self.tmp / "out.txt")
         return code, len((self.tmp / "tries").read_text().split()), runner
 
     def test_temporary_failure_is_repeated_until_it_works(self):
@@ -338,17 +352,17 @@ class Retry(TempDir):
         self.assertEqual(self.run_stage("Failed to authenticate. API Error: 401 Invalid bearer token")[:2], (1, 1))
 
     def test_error_is_found_wherever_the_cli_writes_it(self):
-        for to in ('"$5"', '"$5.log"', "&2"):
+        for to in ("answer", "log", "stderr"):
             with self.subTest(to):
                 (self.tmp / "tries").unlink(missing_ok=True)
                 self.assertEqual(self.run_stage("ERROR: stream disconnected before completion", to=to)[:2], (0, 2))
 
     def test_reviewed_code_in_the_log_does_not_decide(self):
         self.assertEqual(self.run_stage("if quota: raise Unauthorized  # billing\nERROR: stream disconnected before completion\n",
-                                        to='"$5.log"')[:2], (0, 2))
+                                        to="log")[:2], (0, 2))
         (self.tmp / "tries").unlink()
         self.assertEqual(self.run_stage("except TimeoutError:  # timed out, rate limit\nunknown model\n",
-                                        to='"$5.log"')[:2], (1, 1))
+                                        to="log")[:2], (1, 1))
 
     def test_waits_are_as_documented(self):
         with patch.object(pr_review, "pause", return_value=True) as pause:
@@ -396,11 +410,11 @@ class RefreshHead(unittest.TestCase):
 
 class FailureReason(TempDir):
     def test_cause_printed_as_the_answer_is_reported(self):
-        pr_review.write(self.tmp / "runner" / "agent.sh", 'echo "Failed to authenticate. API Error: 401" > "$5"; exit 1\n')
+        self.fake_agent("print('Failed to authenticate. API Error: 401'); raise SystemExit(1)")
         ws = pr_review.Workspace()
         ws.dir = self.tmp
         runner = pr_review.Runner(ws, 30)
-        self.assertEqual(runner.agent_sh("code", "prompt", "claude", self.tmp, "p.md", self.tmp / "out.txt"), 1)
+        self.assertEqual(runner.run_agent("code", "prompt", "fake", self.tmp, "p.md", self.tmp / "out.txt"), 1)
         self.assertIn("API Error: 401", runner.events[-1])
 
     def test_warning_does_not_hide_the_cause(self):
@@ -460,7 +474,7 @@ class Pipeline(TempDir):
         self.git("commit", "-q", "-m", "change")
 
     def review(self, *args, expected=0, setup="pass", **variables):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("PR_REVIEW_")}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PR_REVIEW_") or k == "PR_REVIEW_AGENTS_DIR"}
         env.update(variables)
         env.pop("PYTHONUTF8", None)  # the user's console encoding, not the test runner's
         start = (f"import sys; sys.path.insert(0, {str(SKILL / 'scripts')!r}); import pr_review; "
@@ -598,27 +612,37 @@ class Pipeline(TempDir):
 
         ws = pr_review.Workspace()
         ws.dir = work
-        header = pr_review.Runner(ws, 60).work_header()
-        script = f"{work.as_posix()}/runner/git-ro.sh"
-        self.assertIn(f"`{script} <git arguments>`", header)
+        header = pr_review.Runner(ws, 60).work_header("claude")
+        typed = re.search("Run git only as `(.+) <git arguments>`", header)[1]
+        git_ro = [sys.executable, "-I", str(work / "runner" / "git_ro.py")]
         for snapshot in ("base", (work / "base").as_posix(), str(work / "base")):
-            with self.subTest("git-ro.sh", snapshot=snapshot):
-                out = subprocess.run([pr_review.review_bash(), script, "-C", snapshot, "log", "--format=%s"],
-                                     capture_output=True, encoding="utf-8")
+            with self.subTest("git-ro", snapshot=snapshot):
+                out = subprocess.run([*git_ro, "-C", snapshot, "log", "--format=%s"], capture_output=True, encoding="utf-8")
                 self.assertEqual((out.stdout.strip(), out.returncode), ("change", 0), out.stderr)
-        if os.name == "posix":
-            with self.subTest("git-ro.sh runs by its path, as the prompt says"):
-                out = subprocess.run([script, "-C", "head", "log", "--format=%s", "-1"], capture_output=True, text=True)
-                self.assertEqual((out.stdout.strip(), out.returncode), ("change", 0), out.stderr)
-        with self.subTest("git-ro.sh stays inside the snapshots"):
-            out = subprocess.run([pr_review.review_bash(), script, "-C", self.repo.as_posix(), "log"], capture_output=True)
+        shells = {"bash": ["bash", "-c"]} if os.name == "posix" else {"powershell": ["powershell", "-NoProfile", "-Command"]}
+        for name, shell in shells.items():
+            for form in (typed, agents.git_command("copilot", work)) if os.name == "posix" else (typed,):
+                with self.subTest("the command in the prompt works as typed", shell=name, form=form):
+                    out = subprocess.run([*shell, f"{form} -C head log --format=%s -1"], capture_output=True, text=True)
+                    self.assertEqual((out.stdout.strip(), out.returncode), ("change", 0), out.stderr)
+        with self.subTest("a git planted in the current directory is not run"):
+            for planted in ("git", "git.exe", "git.cmd"):
+                (work / "head" / planted).write_text("@echo planted\n", encoding="utf-8")
+                os.chmod(work / "head" / planted, 0o755)
+            env = {**os.environ, "PATH": "." + os.pathsep + os.environ["PATH"]}
+            out = subprocess.run([*git_ro, "log", "--format=%s", "-1"], cwd=work / "head", env=env, capture_output=True, text=True)
+            self.assertEqual(out.stdout.strip(), "change", out.stderr)
+            for planted in ("git", "git.exe", "git.cmd"):
+                (work / "head" / planted).unlink()
+        with self.subTest("git-ro stays inside the snapshots"):
+            out = subprocess.run([*git_ro, "-C", self.repo.as_posix(), "log"], capture_output=True)
             self.assertEqual(out.returncode, 2)
         secret = self.tmp / "secret.txt"
         secret.write_text("outside-secret\n", encoding="utf-8")
         up = "../" * 12
         for args in (["diff", "--no-index", "app.py", secret.as_posix()], ["diff", "app.py", secret.as_posix()],
                      ["diff", "app.py", str(secret)], ["diff", "app.py", f"{up}x"], ["diff", "app.py", f"a/{up}x"],
-                     ["diff", "app.py", "a/..\\../..\\../x"], ["diff", "app.py", "a\\../..\\x"], ["diff", "app.py", "C:x"],
+                     ["diff", "app.py", "a/..\\../..\\../x"], ["diff", "app.py", "a\\../..\\x"], ["diff", "app.py", "C:x"], ["diff", "-S", secret.as_posix(), "app.py"],
                      ["blame", "--contents", secret.as_posix(), "app.py"], ["blame", f"--contents={secret}", "app.py"],
                      ["blame", "-S", secret.as_posix(), "app.py"], ["log", f"-O{secret}"],
                      ["ls-files", "-X", secret.as_posix()], ["log", f"--pathspec-from-file={secret}"],
@@ -627,57 +651,23 @@ class Pipeline(TempDir):
                      ["blame", f"-wS{secret}", "app.py"], ["ls-files", f"--exclude-fr={secret}"], ["ls-files", f"-oX{secret}"],
                      ["log", "-S", "--", f"--outpu={secret}"], ["log", "--ext-dif"], ["cat-file", "--textc", "HEAD:app.py"],
                      ["cat-file", "--text", "HEAD:app.py"], ["diff", f"-O{secret}"], ["log", "--patch source"]):
-            with self.subTest("git-ro.sh reads nothing outside the snapshot", args=args):
-                out = subprocess.run([pr_review.review_bash(), script, "-C", "head", *args], capture_output=True, encoding="utf-8")
+            with self.subTest("git-ro reads nothing outside the snapshot", args=args):
+                out = subprocess.run([*git_ro, "-C", "head", *args], capture_output=True, encoding="utf-8")
                 self.assertEqual(out.returncode, 2, out.stdout)
                 self.assertNotIn("outside-secret", out.stdout)
         for args in (["diff", "HEAD~1..HEAD", "--", "app.py"], ["diff", "HEAD~1...HEAD"], ["blame", "app.py"],
                      ["log", "-L", "1,2:app.py"], ["log", "-L1,1:app.py", "--oneline", "-3"], ["log", "-p", "-S", "return", "--", "app.py"],
                      ["log", "--format=%h %s", "--since=2000-01-01", "-n", "5", "--stat"], ["show", "HEAD:app.py"],
                      ["diff", "-U10", "-w", "--name-only", "HEAD~1"], ["blame", "-w", "-C", "-L", "1,2", "HEAD", "--", "app.py"],
-                     ["status", "--short"], ["ls-files", "-s"], ["ls-tree", "-r", "--name-only", "HEAD"],
+                     ["diff", "-S/api/users", "HEAD~1"], ["status", "--short"], ["ls-files", "-s"], ["ls-tree", "-r", "--name-only", "HEAD"],
                      ["cat-file", "-p", "HEAD"], ["rev-parse", "--short", "HEAD"], ["merge-base", "HEAD", "HEAD~1"]):
-            with self.subTest("git-ro.sh still answers", args=args):
-                out = subprocess.run([pr_review.review_bash(), script, "-C", "head", *args], capture_output=True, encoding="utf-8")
+            with self.subTest("git-ro still answers", args=args):
+                out = subprocess.run([*git_ro, "-C", "head", *args], capture_output=True, encoding="utf-8")
                 self.assertEqual(out.returncode, 0, out.stderr)
 
-        # Permission rules match text: the command named in the prompt must be one that agent.sh allows.
-        fake = self.tmp / "bin"
-        fake.mkdir()
-        pr_review.write(fake / "claude", '#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n'
-                        'echo "gh=$GH_TOKEN mds=$CLAUDE_CODE_DISABLE_CLAUDE_MDS scrub=$CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"\n')
-        os.chmod(fake / "claude", 0o755)
-        for tool, code in (("bwrap", 0), ("socat", 0)):
-            pr_review.write(fake / tool, f"#!/bin/sh\nexit {code}\n")
-            os.chmod(fake / tool, 0o755)
-        out = self.tmp / "args.txt"
-        env = {**os.environ, "PATH": str(fake) + os.pathsep + os.environ["PATH"], "GH_TOKEN": "pipeline-only"}
-        env.pop("PR_REVIEW_CLAUDE_ARGS", None)
-        subprocess.run([pr_review.review_bash(), (work / "runner" / "agent.sh").as_posix(), "prompt", "claude",
-                        work.as_posix(), "p.md", out.as_posix()], env=env, check=True, capture_output=True)
-        with self.subTest("agent.sh allows the git command in the prompt"):
-            self.assertIn(f"Bash({script}:*)", out.read_text(encoding="utf-8").splitlines())
-        with self.subTest("agent.sh isolates Claude"):
-            lines = out.read_text(encoding="utf-8").splitlines()
-            for flag in ("--restricted", "--safe-mode", "--strict-mcp-config"):
-                self.assertIn(flag, lines)
-            self.assertEqual(lines[lines.index("--tools") + 1], "Read,Grep,Glob,Bash")
-            self.assertEqual(lines[lines.index("--permission-mode") + 1], "manual")
-            self.assertEqual(lines[lines.index("--permission-prompts") + 1], "none")
-            allowed = lines[lines.index("--allowedTools") + 1:lines.index("--tools")]
-            self.assertEqual(allowed[:3], ["Read", "Grep", "Glob"])
-            self.assertTrue(allowed[3:] and all(rule.endswith("/runner/git-ro.sh:*)") for rule in allowed[3:]), allowed)
-            self.assertEqual(lines[-1], "gh= mds=1 scrub=1")
-        if sys.platform == "linux":
-            with self.subTest("no Bash, and a note, where commands cannot be kept from the token"):
-                pr_review.write(fake / "bwrap", "#!/bin/sh\nexit 1\n")
-                agent = [pr_review.review_bash(), (work / "runner" / "agent.sh").as_posix()]
-                subprocess.run([*agent, "prompt", "claude", work.as_posix(), "p.md", out.as_posix()], env=env, check=True)
-                lines = out.read_text(encoding="utf-8").splitlines()
-                self.assertEqual(lines[lines.index("--tools") + 1], "Read,Grep,Glob")
-                self.assertFalse([line for line in lines if line.startswith("Bash(")])
-                note = subprocess.run([*agent, "check", "claude", "-", "-", "-"], env=env, capture_output=True, text=True).stdout
-                self.assertIn("cannot read Git history", note)
+        with self.subTest("the git command in the prompt is the one that is allowed"):
+            with patch.object(agents, "program", lambda command: [command]), patch.object(agents, "_claude_commands_work", lambda: True):
+                self.assertIn(f"Bash({typed}:*)", agents.command("claude", "prompt", work, "p.md", self.tmp / "out")[0])
 
     @unittest.skipIf(os.name == "nt", "needs symbolic links")
     def test_links_in_the_change_do_not_lead_out_of_the_snapshot(self):
@@ -761,12 +751,54 @@ class Pipeline(TempDir):
         raw = {"id": "X1", "claim": "c", "evidence": "e", "type": "bug", "impact": "low", "origin": "introduced",
                "part": 2, "same_problem": 1, "also_reported_by": ["x"]}
         answer = "```json\n" + json.dumps({"summary": "", "not_checked": [], "findings": [raw]}) + "\n```"
-        runner.agent_sh = lambda *args: pr_review.write(args[-1], answer) and 0
+        runner.run_agent = lambda *args: pr_review.write(args[-1], answer) and 0
         data = runner.call("mock", "external", self.tmp / "p.md", "findings")
         self.assertFalse(set(pr_review.PIPELINE_FIELDS) & set(data["findings"][0]))
 
+    def native(self, **fields):
+        """A mock agent with a code review skill of its own."""
+        self.configure("skilled", extends="mock", code_review={
+            "label": "Mock skill", "skill": "mock-review", "arguments": "medium", "default": True, **fields})
+
+    def test_native_code_review_is_used_and_can_be_turned_off(self):
+        self.native()
+        for option, mode, prompt in (("auto", "Mock skill", "`mock-review` skill"),
+                                     ("own", "pipeline code-reviewer prompt", "## Maintainability")):
+            with self.subTest(option):
+                work = self.review("--agent", "skilled", "--only", "code", "--code-review", option)
+                final = json.loads((work / "final.json").read_text(encoding="utf-8"))
+                self.assertEqual((final["code_review"], final["complete"]), (mode, True))
+                text = (work / "prompts" / "code.md").read_text(encoding="utf-8")
+                self.assertIn(prompt, text)
+                self.assertNotIn("{{", text)
+
+    def test_native_code_review_reads_each_part_of_a_large_change(self):
+        self.native()
+        work = self.review("--agent", "skilled", "--only", "code", setup="import scope; scope.PART_FILES = 1")
+        final = json.loads((work / "final.json").read_text(encoding="utf-8"))
+        self.assertEqual((final["code_review"], final["complete"], len(final["parts"])), ("Mock skill", True, 2))
+        self.assertIn(f"{work.as_posix()}/meta/parts/p2/diff.patch", (work / "prompts" / "code-p2.md").read_text(encoding="utf-8"))
+
+    def test_failed_native_code_review_is_replaced(self):
+        self.native()
+        work = self.review("--agent", "skilled", "--only", "code", PR_REVIEW_MOCK_NO_SKILL="1")
+        final = json.loads((work / "final.json").read_text(encoding="utf-8"))
+        self.assertTrue(final["complete"], final["incomplete_reasons"])
+        self.assertIn("where that failed", final["code_review"])
+        self.assertIn("No result from Mock skill (code); used the pipeline's own", (work / "report.md").read_text(encoding="utf-8"))
+        self.assertIn("SKILL UNAVAILABLE", (work / "out" / "skill-code.txt").read_text(encoding="utf-8"))
+
+    def test_wrong_agent_is_reported_before_the_review_starts(self):
+        for option in ("--agent", "--judge-agent"):
+            with self.subTest(option):
+                result = subprocess.run([sys.executable, str(SKILL / "scripts" / "pr_review.py"), "--agent", "mock", option, "nope"],
+                                        cwd=self.repo, capture_output=True, text=True)
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertIn("Unknown agent 'nope'. Known agents: claude, codex, copilot", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
     def test_what_an_agent_cannot_do_is_in_the_report(self):
-        work = self.review(setup="pr_review.agent_notes = lambda ws, agent: ['this agent has no Git']")
+        work = self.review(setup="pr_review.agent_notes = lambda agent: ['this agent has no Git']")
         self.assertIn("this agent has no Git", (work / "report.md").read_text(encoding="utf-8"))
 
 

@@ -3,7 +3,7 @@
 
 Two independent reviewers (intent and code), a blinded judge, one optional
 rebuttal round, and a fixed disposition rule. Every agent call is a separate
-headless CLI process started by agent.sh, so each stage has a fresh context.
+headless CLI process started by agents.py, so each stage has a fresh context.
 
 Standard library only. Requires git; gh for pull request mode.
 """
@@ -26,6 +26,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import agents as clis
 from discovery import classify, historical, prepare_context, inventory, openspec_configs, text_file
 from processes import pause, remove_tree, run_tree, stop_on_signals
 from scope import file_diffs, generated_paths, plan_parts
@@ -33,24 +34,7 @@ from scope import file_diffs, generated_paths, plan_parts
 SKILL_DIR = Path(__file__).resolve().parent.parent
 PROMPTS = SKILL_DIR / "prompts"
 PROTOCOL = SKILL_DIR / "reference" / "protocol.md"
-AGENT_SH = SKILL_DIR / "scripts" / "agent.sh"
 
-
-def review_bash() -> str:
-    if os.name != "nt":
-        return "bash"
-    git = shutil.which("git.exe")
-    if git:
-        # PowerShell typically finds cmd/git.exe, while Git Bash finds mingw64/bin/git.exe.
-        for root in list(Path(git).resolve().parents)[1:3]:  # Python 3.9 cannot slice parents
-            bash = root / "bin" / "bash.exe"
-            if bash.is_file():
-                return str(bash)
-    raise OSError("Git Bash is required on Windows. Put Git for Windows on PATH.")
-
-
-AGENTS = ("claude", "codex", "copilot")
-BUILTIN_REVIEW = {"claude": "Claude Code /code-review", "codex": "codex exec review", "mock": "mock built-in review"}
 
 # These must match reference/protocol.md.
 TYPES = {"bug", "maintainability", "violation", "scope", "evidence-gap", "drift", "broken-premise", "doc-conflict", "question"}
@@ -160,11 +144,12 @@ def extract_json(text: str, key: str) -> dict | None:
 
 def resolve_agent(name: str) -> str:
     if name != "auto":
+        clis.load(name)  # a wrong name or configuration is reported before anything is started
         return name
-    for agent in AGENTS:
-        if shutil.which(agent):
+    for agent in clis.AUTO:
+        if clis.installed(agent):
             return agent
-    raise SystemExit("No agent CLI (claude, codex, copilot) found on PATH. Install one, or use --agent mock to test.")
+    raise SystemExit(f"No agent CLI ({', '.join(clis.AUTO)}) found on PATH. Install one, or use --agent mock to test.")
 
 
 # --------------------------------------------------------------------------- workspace
@@ -181,6 +166,7 @@ class Workspace:
         self.label = ""
         self.snapshot = False
         self.code_mode = ""
+        self.files_unstated = False  # the code reviewer cannot say which files it read
         self.versions: dict[str, str] = {}
         self.warnings: list[str] = []
         self.copies: list[Path] = []
@@ -845,13 +831,7 @@ def prepare(ws: Workspace, args: argparse.Namespace) -> None:
     meta.mkdir(parents=True)
     ws.skill_version = skill_digest()
     shutil.copytree(PROMPTS, ws.dir / 'templates')
-    runner_script = ws.dir / 'runner' / 'agent.sh'
-    runner_script.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(AGENT_SH, runner_script)
-    git_ro = ws.dir / 'runner' / 'git-ro.sh'
-    shutil.copyfile(SKILL_DIR / 'scripts' / 'git-ro.sh', git_ro)
-    git_ro.chmod(0o755)  # reviewers run it by its path; the installed skill may lack the executable bit
-    write(ws.dir / 'runner' / 'mock_agent.py', (SKILL_DIR / 'scripts' / 'mock_agent.py').read_text(encoding='utf-8'))
+    clis.install_git_ro(ws.dir / 'runner')
 
     for name, ref in (("base", ws.base_sha), ("head", ws.head_sha), ("before", ws.merge_base)):
         ws.copies.append(ws.dir / name)
@@ -970,17 +950,17 @@ class Runner:
     def fragment(self, name: str) -> str:
         return (self.ws.dir / 'templates' / name).read_text(encoding="utf-8")
 
-    def work_header(self, read_rules: bool = True) -> str:
-        # Forward slashes: Bash drops the backslashes of a Windows path. agent.sh allows this same form.
-        root = self.ws.dir.as_posix()
-        header = (f"Work directory: `{root}`. Relative paths are relative to it.\n"
-                  f"Run git only as `{root}/runner/git-ro.sh <git arguments>`.\n")
+    def work_header(self, agent: str, read_rules: bool = True) -> str:
+        # Forward slashes: Bash drops the backslashes of a Windows path. Permission rules match this same text.
+        header = (f"Work directory: `{self.ws.dir.as_posix()}`. Relative paths are relative to it.\n"
+                  f"Run git only as `{clis.git_command(agent, self.ws.dir)} <git arguments>`. "
+                  "Instructions write this command as `git-ro`.\n")
         if read_rules:
             header += ("Before anything else, read `protocol.md` (the rules for this review) and `context.md` "
                        "(what is being reviewed) in the work directory.\n")
         return header + "\n"
 
-    def prompt(self, template: str, stage: str, input_path: Path | None = None, part: int = 0) -> Path:
+    def prompt(self, agent: str, template: str, stage: str, input_path: Path | None = None, part: int = 0) -> Path:
         """Write a stage's prompt. `part` is the 1-based part of a divided code review, or 0 for the whole change."""
         body = self.fragment(template).replace("{{INPUT}}", input_path.as_posix() if input_path else "(none)")
         if '{{OUTPUT_CONTRACT}}' in body:
@@ -988,17 +968,23 @@ class Runner:
             checks = ', '.join(f'`{c}`' for c in (
                 self.ws.parts[part - 1]['checks'] if part else self.ws.context.get('checks', []))) or '(none activated)'
             listed = f"meta/parts/p{part}/files.txt" if part else "meta/changed-files.txt"
-            body = body.replace('{{OUTPUT_CONTRACT}}', self.fragment('reviewer-output.md').replace('{{CHECKS}}', checks)
-                                .replace('{{FILES}}', listed))
+            diff = f"meta/parts/p{part}/diff.patch" if part else "meta/diff.patch"
+            skill = clis.load(agent).get("code_review", {})
+            for name, value in (('SKILL', skill.get('skill', '')), ('ARGUMENTS', skill.get('arguments', '')),
+                                ('ROOT', self.ws.dir.as_posix()), ('GIT', clis.git_command(agent, self.ws.dir)),
+                                ('DIFF', diff)):
+                body = body.replace('{{' + name + '}}', value)
+            body = body.replace('{{OUTPUT_CONTRACT}}', self.fragment('reviewer-output.md').replace('{{CHECKS}}', checks))
+            body = body.replace('{{FILES}}', listed)
             if part:
                 intro = self.fragment('part.md').replace('{{PART}}', str(part)).replace('{{TOTAL}}', str(len(self.ws.parts)))
-                body = (intro.replace('{{FILES}}', listed).replace('{{DIFF}}', f"meta/parts/p{part}/diff.patch") + body)
+                body = intro.replace('{{FILES}}', listed).replace('{{DIFF}}', diff) + body
         # One finding format, shared by the reviewer contract and the normalize stage.
         body = body.replace('{{FINDING_FORMAT}}', self.fragment('finding-format.md').rstrip('\n'))
-        return write(self.ws.dir / "prompts" / f"{stage}.md", self.work_header() + body)
+        return write(self.ws.dir / "prompts" / f"{stage}.md", self.work_header(agent) + body)
 
-    def agent_sh(self, stage: str, mode: str, agent: str, cwd: Path, arg: str, out: Path) -> int | None:
-        """Run agent.sh, again after a temporary failure; return its exit code, or None on timeout.
+    def run_agent(self, stage: str, mode: str, agent: str, cwd: Path, arg: str, out: Path) -> int | None:
+        """Run an agent, again after a temporary failure; return its exit code, or None on timeout.
 
         Failures are recorded as events. A stage that used its whole --timeout is not repeated: it would
         cost the same time and tokens again.
@@ -1007,7 +993,7 @@ class Runner:
             for old in (out, out.with_name(out.name + ".log")):
                 old.unlink(missing_ok=True)  # a failure must not be explained by an earlier attempt
             code, reason, temporary = self.attempt(stage, mode, agent, cwd, arg, out)
-            if code in (0, 3):
+            if code == 0:
                 return code
             if not temporary or attempt == self.retries:
                 break
@@ -1022,31 +1008,26 @@ class Runner:
         return code
 
     def attempt(self, stage: str, mode: str, agent: str, cwd: Path, arg: str, out: Path) -> tuple[int | None, str, bool]:
-        """One run of agent.sh: its exit code (None without one), why it failed, and whether that looks temporary."""
+        """One run of an agent: its exit code (None without one), why it failed, and whether that looks temporary."""
         try:
-            if mode == "prompt":
-                arg = Path(arg).as_posix()
-            result = run_tree([review_bash(), (self.ws.dir / 'runner' / 'agent.sh').as_posix(),
-                               mode, agent, cwd.as_posix(), arg, out.as_posix()],
-                              timeout=self.timeout,
-                              env={**os.environ, "PR_REVIEW_STAGE": stage, "PR_REVIEW_PYTHON": sys.executable})
+            code, stderr = clis.call(agent, mode, self.ws.dir, arg, out, self.timeout, stage, cwd)
         except subprocess.TimeoutExpired:
             return None, f"timeout after {self.timeout}s", False
-        except OSError as error:
+        except (OSError, clis.AgentError) as error:
             return None, str(error), False
-        if result.returncode in (0, 3):
-            return result.returncode, "", False
-        texts = [result.stderr or ""] + [p.read_text(encoding="utf-8", errors="replace")
-                                         for p in (out, out.with_name(out.name + ".log")) if p.is_file()]
-        return (result.returncode, f"exit {result.returncode}: {failure_reason(result.stderr, out)}",
+        if code == 0:
+            return code, "", False
+        texts = [stderr] + [p.read_text(encoding="utf-8", errors="replace")
+                            for p in (out, out.with_name(out.name + ".log")) if p.is_file()]
+        return (code, f"exit {code}: {failure_reason(stderr, out)}",
                 is_temporary("\n".join(final_error(text) for text in texts)))
 
-    def call(self, agent: str, stage: str, prompt_path: Path, key: str) -> dict | None:
+    def call(self, agent: str, stage: str, prompt_path: Path, key: str, mode: str = "prompt") -> dict | None:
         """Run one stage in a fresh process and return its JSON answer, or None."""
         out = self.ws.dir / "out" / f"{stage}.txt"
         out.parent.mkdir(exist_ok=True)
         self.status(f"{stage}: running ({agent})")
-        if self.agent_sh(stage, "prompt", agent, self.ws.dir, str(prompt_path), out) != 0:
+        if self.run_agent(stage, mode, agent, self.ws.dir, str(prompt_path), out) != 0:
             self.stages[stage] = "failed"
             return None
         text = out.read_text(encoding="utf-8", errors="replace")
@@ -1073,10 +1054,10 @@ class Runner:
         JSON block: rebuilding a missing answer from prose or error output could invent a review."""
         self.status(f"{stage}: answer rejected ({len(errors)} format problem(s)); asking {agent} to repair the format")
         problems = '\n'.join(f'- {e}' for e in errors[:40])
-        prompt = write(self.ws.dir / "prompts" / f"{stage}.repair.md", self.work_header(read_rules=False)
+        prompt = write(self.ws.dir / "prompts" / f"{stage}.repair.md", self.work_header(agent, read_rules=False)
                        + self.fragment('repair.md').replace('{{STAGE}}', stage).replace('{{PROBLEMS}}', problems))
         fixed = self.ws.dir / "out" / f"{stage}.repair.txt"
-        if self.agent_sh(f"{stage}-repair", "prompt", agent, self.ws.dir, str(prompt), fixed) != 0:
+        if self.run_agent(f"{stage}-repair", "prompt", agent, self.ws.dir, str(prompt), fixed) != 0:
             return None, errors
         data = extract_json(fixed.read_text(encoding="utf-8", errors="replace"), key)
         remaining = validation_errors(data, key, stage)
@@ -1090,7 +1071,7 @@ class Runner:
         def one(job):
             agent, stage, items = job
             path = write(self.ws.dir / "inputs" / f"{stage}.json", json.dumps({"findings": items}, indent=2))
-            return stage, self.call(agent, stage, self.prompt(template, stage, path), key)
+            return stage, self.call(agent, stage, self.prompt(agent, template, stage, path), key)
         if not jobs:
             return {}
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(jobs)) as pool:
@@ -1099,28 +1080,48 @@ class Runner:
 
 # --------------------------------------------------------------------------- stages
 
-def code_stage(runner: Runner, agent: str, mode: str) -> dict | None:
-    """The CLI's built-in review where available (normalized into findings), else the pipeline's own prompt."""
+def code_stage(runner: Runner, agent: str, choice: str) -> dict | None:
+    """The code review: by the agent's own reviewer where it has one, else with the pipeline's prompt.
+
+    choice: "auto" uses the agent's own reviewer when its configuration makes that the default, "builtin" whenever it
+    has one, and "own" never.
+    """
     ws = runner.ws
-    if mode == "builtin":
-        data = builtin_review(runner, agent)
+    native = clis.load(agent).get("code_review") or {}
+    if choice == "builtin" and not native:
+        ws.warnings.append(f"{agent} has no code reviewer of its own; used the pipeline's.")
+    if choice == "own" or choice == "auto" and not native.get("default"):
+        native = {}
+    if "run" in native:
+        data = review_command(runner, agent, native["label"])
         if data is not None:
-            ws.code_mode = BUILTIN_REVIEW[agent]
+            ws.code_mode, ws.files_unstated = native["label"], True
             return data
-        ws.warnings.append(f"No built-in review result from {agent}; used the pipeline's own code reviewer.")
+        ws.warnings.append(f"No result from {native['label']}; used the pipeline's own code reviewer.")
         runner.stages.pop("code", None)  # the review below replaces the failed conversion, whatever its stages are called
-    ws.code_mode = "pipeline code-reviewer prompt"
+        native = {}
+    own = "pipeline code-reviewer prompt"
+    ws.code_mode = native.get("label", own)
     if ws.part_note:
         ws.warnings.append(ws.part_note)
     if ws.part_gap:
         ws.context_gaps.append(ws.part_gap)
-    if len(ws.parts) < 2:
-        return runner.call(agent, "code", runner.prompt("code-reviewer.md", "code"), "findings")
 
     def review_part(number: int) -> dict | None:
-        stage = f"code-p{number}"
-        return runner.call(agent, stage, runner.prompt("code-reviewer.md", stage, part=number), "findings")
+        stage = f"code-p{number}" if number else "code"
+        if native:
+            data = runner.call(agent, stage, runner.prompt(agent, "skill-review.md", stage, part=number), "findings", "skill")
+            if data is not None:
+                return data
+            for folder in ("prompts", "out"):  # keep the failed attempt; the review below uses the same names
+                for path in list((ws.dir / folder).glob(f"{stage}.*")):
+                    path.replace(path.with_name("skill-" + path.name))
+            ws.code_mode = f"{native['label']}, and the {own} where that failed"
+            ws.warnings.append(f"No result from {native['label']} ({stage}); used the pipeline's own code reviewer.")
+        return runner.call(agent, stage, runner.prompt(agent, "code-reviewer.md", stage, part=number), "findings")
 
+    if len(ws.parts) < 2:
+        return review_part(0)
     with concurrent.futures.ThreadPoolExecutor(max_workers=PARALLEL_PARTS) as pool:
         return merge_parts(ws, list(pool.map(review_part, range(1, len(ws.parts) + 1))))
 
@@ -1149,18 +1150,14 @@ def merge_parts(ws: Workspace, answers: list[dict | None]) -> dict | None:
     return merged
 
 
-def builtin_review(runner: Runner, agent: str) -> dict | None:
+def review_command(runner: Runner, agent: str, label: str) -> dict | None:
+    """The agent's own review command, whose free text a second call converts into findings."""
     ws = runner.ws
-    # Claude's installed /code-review is PR-oriented and may skip local changes.
-    # Keep it disabled until a version-specific adapter is independently validated.
-    if agent not in ("codex", "mock"):
-        return None
-    head = ws.dir / "head"
     raw = ws.dir / "meta" / "builtin-review.txt"
-    runner.status(f"code: running {BUILTIN_REVIEW[agent]}")
-    if runner.agent_sh("code (built-in)", "review", agent, head, ws.base_sha, raw) != 0:
+    runner.status(f"code: running {label}")
+    if runner.run_agent("code (built-in)", "review", agent, ws.dir / "head", ws.base_sha, raw) != 0:
         return None
-    return runner.call(agent, "code", runner.prompt("normalize.md", "code", raw), "findings")
+    return runner.call(agent, "code", runner.prompt(agent, "normalize.md", "code", raw), "findings")
 
 
 UNSPECIFIC_PATH = re.compile(r"[*{}]|\.\.\.|, |; ")
@@ -1489,7 +1486,7 @@ def match_problems(runner: Runner, agent: str, findings: list[dict]) -> None:
     left = deduplicate([dict(f) for f in findings if f["disposition"]])  # copies: this is not the final result
     if not any(reviewer(a) != reviewer(b) and absorbs(a, b) for a, b in itertools.combinations(left, 2)):
         return
-    stage = "judge-duplicates"  # agent.sh gives judge* stages the judge's model
+    stage = "judge-duplicates"  # agents.py gives judge* stages the judge's model
     random.Random(runner.ws.head_sha + stage).shuffle(left)
     by_uid = {f["uid"]: f for f in findings}
     ids = {f"D{n}": by_uid[f["uid"]] for n, f in enumerate(left, 1)}
@@ -1713,7 +1710,7 @@ def synthesize(runner: Runner, args: argparse.Namespace, agents: dict[str, str],
                 gaps.append(f"{stage}: {entry['check']}: {entry['reason']}")
     files = {stage: file_coverage(ws.changed_files, results[stage]) for stage in ('intent', 'code') if results.get(stage)}
     for stage, seen in files.items():
-        if stage == 'code' and ws.code_mode in BUILTIN_REVIEW.values() and seen['unaccounted']:
+        if stage == 'code' and ws.files_unstated and seen['unaccounted']:
             # A built-in reviewer has no such list to fill in, so its silence does not mean that it skipped a file.
             gaps.append(f"code: {ws.code_mode} did not state that it read {len(seen['unaccounted'])} of "
                         f"{len(ws.changed_files)} changed files")
@@ -1788,7 +1785,7 @@ def post(ws: Workspace, report: Path) -> None:
 
 def skill_digest() -> str:
     files = sorted(p for p in SKILL_DIR.rglob('*') if p.is_file() and
-                   '__pycache__' not in p.parts and 'tests' not in p.parts and p.suffix in ('.md', '.py', '.sh'))
+                   '__pycache__' not in p.parts and 'tests' not in p.parts and p.suffix in ('.md', '.py', '.json'))
     digest = hashlib.sha256()
     for p in files:
         digest.update(str(p.relative_to(SKILL_DIR)).encode() + b'\0' + p.read_bytes())
@@ -1796,11 +1793,11 @@ def skill_digest() -> str:
 
 
 def agent_settings(agents: dict[str, str]) -> dict[str, dict[str, str]]:
-    """The model and effort agent.sh passes to each CLI, so runs on different CLIs can be compared."""
+    """The model and effort each CLI gets, so runs on different CLIs can be compared."""
     settings = {}
     for agent in sorted(a for a in set(agents.values()) if a != 'mock'):
-        effort = os.environ.get(f'PR_REVIEW_{agent.upper()}_EFFORT') or ('high' if agent == 'codex' else 'CLI default')
-        settings[agent] = {'model': os.environ.get(f'PR_REVIEW_{agent.upper()}_MODEL') or 'CLI default', 'effort': effort}
+        model, effort = clis.tuning(clis.load(agent))
+        settings[agent] = {'model': model or 'CLI default', 'effort': effort or 'CLI default'}
     return settings
 
 
@@ -1828,12 +1825,17 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--committed-only", action="store_true", help="Ignore uncommitted changes in the current checkout.")
     p.add_argument("--remote", default="origin", help="Git remote. Default: origin.")
     p.add_argument("--agent", default=env("PR_REVIEW_AGENT", "auto"),
-                   help="CLI for all stages: claude, codex, copilot, mock, or auto (first one found on PATH). Default: auto.")
+                   help="CLI for all stages: claude, codex, copilot, one you configured (see README.md), mock, or auto (the "
+                        "first of those three found on PATH). Default: auto.")
     p.add_argument("--intent-agent", help="CLI for the intent reviewer. Default: --agent.")
     p.add_argument("--code-agent", help="CLI for the code reviewer. Default: --agent.")
     p.add_argument("--judge-agent", help="CLI for the judge. Default: --agent. A different model is recommended.")
-    p.add_argument("--code-review", choices=["auto", "builtin", "own"], default=env("PR_REVIEW_CODE_REVIEW", "own"),
-                   help="own/auto: pipeline prompt. builtin: explicitly try Codex's built-in reviewer, with fallback. Default: own.")
+    p.add_argument("--check-agent", metavar="NAME", help="Test whether an agent can do its part in a review, and what it is "
+                                                          "kept from. Makes one short call to it.")
+    p.add_argument("--code-review", choices=["auto", "builtin", "own"], default=env("PR_REVIEW_CODE_REVIEW", "auto"),
+                   help="auto: the agent's own code reviewer where that is its default (Claude's /code-review), else the "
+                        "pipeline's. builtin: the agent's own whenever it has one (also codex exec review). own: always the "
+                        "pipeline's. A failed one is replaced by the pipeline's. Default: auto.")
     p.add_argument("--only", choices=["intent", "code"], help="Run only one reviewer.")
     p.add_argument("--parallel", action="store_true", default=env("PR_REVIEW_PARALLEL", "") not in ("", "0", "false"),
                    help="Start the intent and code reviewers together: faster, but always pays for the code review. "
@@ -1870,28 +1872,14 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
-def agent_notes(ws: Workspace, agent: str) -> list[str]:
-    """What this machine keeps the agent from doing, as agent.sh finds out."""
-    try:
-        script = (ws.dir / "runner" / "agent.sh").as_posix()
-        return run_tree([review_bash(), script, "check", agent, "-", "-", "-"], timeout=30).stdout.splitlines()
-    except (OSError, subprocess.SubprocessError):
-        return []
+def agent_notes(agent: str) -> list[str]:
+    """What this machine keeps the agent from doing, or what the pipeline cannot promise about it."""
+    return clis.notes(agent)
 
 
 def cli_versions(agents: set[str]) -> dict[str, str]:
     """Built-in reviewers change between CLI versions, so record them for comparing runs."""
-    versions = {}
-    for agent in sorted(a for a in agents if a != "mock" and shutil.which(a)):
-        try:
-            command = [agent, "--version"]
-            if os.name == "nt":
-                command = [review_bash(), "-c", 'exec "$@"', "pr-review", *command]
-            out = run_tree(command, timeout=30)
-            versions[agent] = ((out.stdout or out.stderr).strip().splitlines() or ["unknown"])[0][:80]
-        except (OSError, subprocess.SubprocessError):
-            versions[agent] = "unknown"
-    return versions
+    return {agent: clis.version(agent)[:80] for agent in sorted(agents) if agent != "mock" and clis.installed(agent)}
 
 
 def review(ws: Workspace, args: argparse.Namespace) -> int:
@@ -1907,7 +1895,7 @@ def review(ws: Workspace, args: argparse.Namespace) -> int:
     agents["judge"] = args.judge_agent or default
     ws.versions = cli_versions(set(agents.values()))
     for agent in sorted(set(agents.values())):
-        ws.warnings += agent_notes(ws, agent)
+        ws.warnings += agent_notes(agent)
     for w in ws.warnings[reported:]:
         runner.status(f"warning: {w}")
 
@@ -1923,7 +1911,7 @@ def review(ws: Workspace, args: argparse.Namespace) -> int:
     if intent_first:
         # Intent first (the default, to save tokens): judge only the findings that say the change itself
         # is wrong. A confirmed one stops the review before the code review; an unverified claim never does.
-        results["intent"] = runner.call(agents["intent"], "intent", runner.prompt("intent-reviewer.md", "intent"), "findings")
+        results["intent"] = runner.call(agents["intent"], "intent", runner.prompt(agents["intent"], "intent-reviewer.md", "intent"), "findings")
         findings = collect("intent", results["intent"])
         candidates = [f for f in findings if wrong_change(f)]
         if candidates:
@@ -1944,12 +1932,12 @@ def review(ws: Workspace, args: argparse.Namespace) -> int:
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         futures = {}
         if "intent" in agents and "intent" not in results:
-            futures["intent"] = pool.submit(runner.call, agents["intent"], "intent", runner.prompt("intent-reviewer.md", "intent"), "findings")
+            futures["intent"] = pool.submit(runner.call, agents["intent"], "intent", runner.prompt(agents["intent"], "intent-reviewer.md", "intent"), "findings")
         if "code" in agents:
             futures["code"] = pool.submit(code_stage, runner, agents["code"], args.code_review)
         if args.external and not gate:
             ext = write(ws.dir / "meta" / "external-review.txt", Path(args.external).read_text(encoding="utf-8"))
-            futures["external"] = pool.submit(runner.call, default, "external", runner.prompt("normalize.md", "external", ext), "findings")
+            futures["external"] = pool.submit(runner.call, default, "external", runner.prompt(default, "normalize.md", "external", ext), "findings")
         for stage, fut in futures.items():
             results[stage] = fut.result()
             findings += collect(stage, results[stage])
@@ -1970,6 +1958,15 @@ def review(ws: Workspace, args: argparse.Namespace) -> int:
     if not any(data is not None for data in results.values()):
         return 1  # nothing was reviewed: a failed run, not a partial review
     return 2 if ws.incomplete else 0
+
+
+def check_agents(args: argparse.Namespace) -> None:
+    """Report a wrong or missing agent now, not after minutes of preparation and review."""
+    args.agent = resolve_agent(args.agent)
+    for name in {args.agent, args.intent_agent, args.code_agent, args.judge_agent} - {None}:
+        resolve_agent(name)
+        clis.tuning(clis.load(name), "review")
+        clis.program(clis.load(name)["command"].replace("{python}", sys.executable))
 
 
 def main() -> int:
@@ -2008,6 +2005,12 @@ def main() -> int:
                 raise SystemExit('; '.join(ws.incomplete))
             post(ws, report)
             return 0
+        if args.check_agent:
+            from check_agent import check
+            status = "PREPARED"
+            return check(args.check_agent)
+        if not args.prepare_only:
+            check_agents(args)
         prepare(ws, args)
         if args.prepare_only:
             status = 'PREPARED'
@@ -2016,6 +2019,9 @@ def main() -> int:
         status = {0: "FINISHED", 1: "FAILED: no reviewer gave a result; the lines above say why"}.get(
             code, "INCOMPLETE: see report.md")
         return code
+    except clis.AgentError as exc:
+        status = f"FAILED: {exc}"
+        raise SystemExit(str(exc))
     except Exception as exc:
         status = f"FAILED: {exc}".splitlines()[0]
         raise

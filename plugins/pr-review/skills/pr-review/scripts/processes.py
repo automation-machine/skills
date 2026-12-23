@@ -1,7 +1,7 @@
 """Run a command so that a timeout stops everything it started, and delete trees Git has written.
 
-subprocess.run(timeout=...) kills only the process it started. An agent CLI runs below Bash, so it
-would keep running, keep using tokens and keep the output pipes open, which blocks the caller too.
+subprocess.run(timeout=...) kills only the process it started. What an agent CLI has started would
+keep running, keep using tokens and keep the output pipes open, which blocks the caller too.
 """
 from __future__ import annotations
 
@@ -23,15 +23,16 @@ _stopping = False
 class _Tree:
     """A process and all its descendants: a process group on POSIX, a job object on Windows."""
 
-    def __init__(self, cmd: list[str], env: dict[str, str] | None) -> None:
+    def __init__(self, cmd: list[str], env: dict[str, str] | None, cwd: Path | None, log) -> None:
         self.job = None
         options = {"start_new_session": True}
         if os.name == "nt":
             # Suspended until it is in the job, so that no child can start outside it. A job is needed
             # because Git Bash processes do not keep the parent IDs that `taskkill /T` follows.
             options = {"creationflags": 0x00000004}  # CREATE_SUSPENDED
-        self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                        encoding="utf-8", errors="replace", env=env, **options)
+        self.process = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log or subprocess.PIPE,
+                                        stderr=subprocess.STDOUT if log else subprocess.PIPE, text=True,
+                                        encoding="utf-8", errors="replace", env=env, cwd=cwd, **options)
         if os.name == "nt":
             try:
                 self._contain()
@@ -86,12 +87,23 @@ class _Tree:
             self.job = None
 
 
-def run_tree(cmd: list[str], timeout: float, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
-    """Like subprocess.run with captured UTF-8 text, but a timeout stops the whole process tree."""
+def run_tree(cmd: list[str], timeout: float, env: dict[str, str] | None = None, cwd: Path | None = None,
+             log: Path | None = None) -> subprocess.CompletedProcess:
+    """Like subprocess.run with captured UTF-8 text, but a timeout stops the whole process tree.
+
+    With `log`, all output goes to that file as it is written.
+    """
+    if log:
+        with log.open("wb") as handle:
+            return _run(cmd, timeout, env, cwd, handle)
+    return _run(cmd, timeout, env, cwd, None)
+
+
+def _run(cmd, timeout, env, cwd, log) -> subprocess.CompletedProcess:
     with _lock:
         if _stopping:
             raise OSError("the review is being stopped")
-        tree = _Tree(cmd, env)
+        tree = _Tree(cmd, env, cwd, log)
         _running.add(tree)
     if _stopping:  # stop_all ran while the process was being created, and missed it
         tree.kill()
@@ -102,7 +114,7 @@ def run_tree(cmd: list[str], timeout: float, env: dict[str, str] | None = None) 
             tree.kill()
             tree.process.communicate()
             raise
-        return subprocess.CompletedProcess(cmd, tree.process.returncode, out, err)
+        return subprocess.CompletedProcess(cmd, tree.process.returncode, out or "", err or "")
     finally:
         with _lock:
             _running.discard(tree)
