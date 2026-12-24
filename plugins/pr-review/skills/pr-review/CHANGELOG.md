@@ -4,7 +4,7 @@ What each version changes for those who use the skill. The first number goes up 
 
 ## 2.0.1 (2026-12-24)
 
-- State everything the skill needs, in `SKILL.md` and both READMEs. `bubblewrap` and `socat` on Linux, and an up-to-date agent CLI, were easy to miss.
+- State everything the skill needs, in `SKILL.md` and in the READMEs. `bubblewrap` and `socat` on Linux, and an up-to-date agent CLI, were easy to miss.
 
 ## 2.0.0 (2026-12-24)
 
