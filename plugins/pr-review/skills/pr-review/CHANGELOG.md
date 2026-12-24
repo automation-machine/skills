@@ -1,0 +1,63 @@
+# Changelog of pr-review
+
+What each version changes for those who use the skill. The first number goes up when something you have set up may stop working.
+
+## 2.0.1 (2026-12-24)
+
+- State everything the skill needs, in `SKILL.md` and both READMEs. `bubblewrap` and `socat` on Linux, and an up-to-date agent CLI, were easy to miss.
+
+## 2.0.0 (2026-12-24)
+
+Runs on Node.js instead of Python. Prompts, options and the report format are the same.
+
+To upgrade:
+
+- Install Node.js 24.12 or newer. Python is no longer needed.
+- Replace `python3 …/pr_review.py` with `node …/pr_review.mts` in your own scripts and workflows. See the [workflow example](README.md#run-in-github-actions).
+- Write option names in full; abbreviations such as `--par` are no longer accepted.
+- In your own agent files, replace `{python}` with `{node}` and leave out `"git": "python"`.
+
+Also changed:
+
+- On Windows, a background process that an agent leaves behind may keep running after the review.
+- Uncommitted changes can be reviewed also when your Git settings change how `git diff` looks.
+- A wrong path for `--external` is reported before the review starts.
+
+## 1.13.1 (2026-12-24)
+
+- A malformed link in a document no longer stops the review.
+- On Windows, `status.txt` keeps every line when stages run in parallel.
+
+## 1.13.0 (2026-12-23)
+
+- Agents are described in JSON files, so you can add your own. Test one with `--check-agent`.
+- Claude reviews code with its own `/code-review`. Choose with `--code-review`.
+- The pipeline needs no Bash, and runs from PowerShell too.
+
+## 1.12.0 (2026-12-23)
+
+- Findings that describe the same problem in different words are shown as one.
+
+## 1.11.0 (2026-12-23)
+
+- Claude reviewers are isolated from your settings and from files outside the review.
+- Reviewers can use only Git options that are known to be harmless.
+
+## 1.10.0 (2026-12-23)
+
+- Lockfiles and generated files are left out, unless you add `--include-generated`.
+- The code review of a large change is divided between several reviewers (`--max-parts`).
+
+## 1.9.0 (2026-12-22)
+
+- Agent calls that fail temporarily are tried again (`--retries`).
+
+## 1.8.0 (2026-12-22)
+
+- Reviewers must account for every changed file, and the report says which were not read.
+
+## 1.7.2 to 1.7.4 (2026-12-22)
+
+- Fix duplicate findings, agents that kept running after a timeout, and other defects.
+- Say why an agent failed. A run in which nothing was reviewed fails.
+- Add a guide to running reviews in GitHub Actions.

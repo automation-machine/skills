@@ -9,3 +9,4 @@ This repository is a plugin marketplace of agent skills.
 - Test it in `plugins/pr-review/skills/pr-review/` with `node --test "tests/*.test.mts"`.
 - Its types are checked in `.github/workflows/test.yml`.
 - Validate the marketplace with `claude plugin validate .`.
+- Add an entry to `plugins/pr-review/skills/pr-review/CHANGELOG.md` with every new version of pr-review.

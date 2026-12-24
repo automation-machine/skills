@@ -4,7 +4,7 @@ Agent skills from Automation Machine, in the [Agent Skills](https://agentskills.
 
 | Skill | What it does |
 |---|---|
-| [pr-review](plugins/pr-review/skills/pr-review/README.md) | Intent-aware review of a pull request or of local changes, in any Git repository |
+| [pr-review](plugins/pr-review/skills/pr-review/README.md) ([changelog](plugins/pr-review/skills/pr-review/CHANGELOG.md)) | Intent-aware review of a pull request or of local changes, in any Git repository |
 
 ## Requirements for pr-review
 
