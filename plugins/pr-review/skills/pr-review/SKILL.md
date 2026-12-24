@@ -1,8 +1,9 @@
 ---
 name: pr-review
 metadata:
-  version: "2.0.0"
+  version: "2.0.1"
   category: Coding
+compatibility: Requires Node.js 24.12+, git, and a signed-in agent CLI (an up-to-date Claude Code, Codex CLI or GitHub Copilot CLI). Pull requests also need gh. Claude Code on Linux and WSL also needs bubblewrap and socat; on Windows it needs Git for Windows. Needs network access.
 description: Intent-aware review of a pull request or of local changes, with independent reviewers and a blinded judge, each in a fresh agent process. Checks intent, architecture, evidence and documentation alongside correctness, security and maintainability. Use when the user explicitly asks for /pr-review or $pr-review. With a PR number or URL it reviews that PR; without one it reviews the local working tree, including uncommitted changes, against the default branch.
 ---
 
@@ -73,6 +74,7 @@ An incomplete report is refused unless the user approved posting it as incomplet
 
 - **`node` is missing, or reports an unknown file extension `.mts` or a syntax error:** the pipeline needs Node.js 24.12 or newer. Tell the user; do not install it yourself.
 - **Sandbox, network or permission errors:** report the failing step and the log, and point to "Headless and sandboxed hosts" in `README.md`. Do not work around a restriction.
+- **An agent rejects an option as unknown or invalid:** its CLI is too old. Tell the user to update it.
 - **No `gh`:** it is needed for pull requests and posting. `--head <ref>` reviews a local ref without it.
 - **To test the setup:** `--agent mock` runs the whole pipeline without tokens.
 

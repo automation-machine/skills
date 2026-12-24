@@ -135,7 +135,7 @@ node <skill-dir>/scripts/pr_review.mts --agent mock --base main
 
 Without a PR or `--head`, local review includes staged, unstaged and untracked changes. Ignored files are not included. Local refs are used as supplied; refresh them before review when current upstream context is needed. PR mode fetches the target and head, checks their initial consistency, and rechecks the live head before writing the report. For a merged pull request, the base is the target branch as it was at the merge (the merge commit's first parent), because the current tip already contains the change and any later fixes. Pass `--base` to override. Fetches do not import remote tags.
 
-Requirements: Node.js 24.12 or newer, Git, and one authenticated agent CLI. The scripts are TypeScript that Node runs as it is, so there is nothing to build and no npm package to install. The pipeline runs from Bash and PowerShell alike; `gh` is also needed for PRs and posting. `--agent mock` exercises mechanics with canned findings, not a real review.
+Requirements: Node.js 24.12 or newer, Git, and one authenticated, up-to-date agent CLI. Claude Code also needs `bubblewrap` and `socat` on Linux and in WSL, and Git for Windows on Windows. The scripts are TypeScript that Node runs as it is, so there is nothing to build and no npm package to install. The pipeline runs from Bash and PowerShell alike; `gh` is also needed for PRs and posting. `--agent mock` exercises mechanics with canned findings, not a real review.
 
 ## Discovering governing context
 
@@ -313,7 +313,7 @@ A reviewed change is untrusted text that may try to steer the reviewer. Each Cla
 - **Tools:** only `Read`, `Grep`, `Glob` and Bash exist, and `Skill` for `/code-review`. Whatever would need approval is denied.
 - **Secrets:** commands do not get the sign-in token, and the reviewer process does not get `GH_TOKEN` or `GITHUB_TOKEN`. On Linux this needs `bubblewrap` and `socat` (`sudo apt-get install bubblewrap socat`). Without them Claude reviewers get no Bash, so they cannot read Git history; the review still runs, and "Review context" says so.
 
-Your `settings.json` is ignored too, including a model, `env` or `apiKeyHelper` set there. Choose the model with `--review-model` or `PR_REVIEW_CLAUDE_MODEL`, and set provider variables in the environment. An older Claude Code that does not know these options fails with "unknown option" instead of running without isolation; update it. The setup was tested with 2.1.356. `PR_REVIEW_CLAUDE_ARGS` replaces the command-line options, and with them most of this protection.
+Your `settings.json` is ignored too, including a model, `env` or `apiKeyHelper` set there. Choose the model with `--review-model` or `PR_REVIEW_CLAUDE_MODEL`, and set provider variables in the environment. An older Claude Code that does not know these options fails with an unknown or invalid option instead of running without isolation; update it. The setup was tested with 2.1.356. `PR_REVIEW_CLAUDE_ARGS` replaces the command-line options, and with them most of this protection.
 
 This is enforced by Claude Code, not by the operating system. A change can still try to influence the reviewer's judgment, so a human decides what to merge.
 

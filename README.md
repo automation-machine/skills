@@ -9,9 +9,16 @@ Agent skills from Automation Machine, in the [Agent Skills](https://agentskills.
 ## Requirements for pr-review
 
 - Git and [Node.js](https://nodejs.org) 24.12 or newer
-- At least one of Claude Code, Codex CLI or GitHub Copilot CLI
+- At least one of Claude Code, Codex CLI or GitHub Copilot CLI, up to date and signed in (Claude Code is tested with 2.1.355 and newer)
 - The [GitHub CLI](https://cli.github.com) (`gh`), only to review or post on a pull request
 - On Windows, [Git for Windows](https://git-scm.com/downloads/win), for its Bash
+- With Claude Code on Linux, `bubblewrap` and `socat` (`sudo apt-get install bubblewrap socat`). Without them the review still runs, but Claude cannot read Git history
+
+Nothing here is installed for you. WSL counts as a machine of its own and needs all of it too. To check an agent before the first review, run this in the installed skill's directory; it makes one short call:
+
+```sh
+node scripts/pr_review.mts --check-agent claude
+```
 
 ## Install
 
