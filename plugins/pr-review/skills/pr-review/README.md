@@ -242,7 +242,7 @@ Every agent does intent review, judging and rebuttal with the pipeline's own pro
 - **When an agent's own reviewer gives no result**, the pipeline's prompt takes over, and "Review context" says so. `final.json` records what was used under `code_review`.
 - The judge checks the findings in the same way, whoever wrote them.
 
-A stage that exceeds `--timeout` is stopped together with the processes it started; interrupting the pipeline stops all running stages the same way. On Windows this is done with `taskkill`, which finds processes through their parents. One whose parent has already ended can be missed and keep running, for example a background command started from Git Bash. Nor is anything stopped when the pipeline itself is ended by force, such as from Task Manager, except the agent it started directly.
+A stage that exceeds `--timeout` is stopped together with the processes it started; interrupting the pipeline stops all running stages the same way. On Windows this is done with `taskkill`, which finds processes through their parents. One whose parent has already ended can be missed and keep running, for example a background command started from Git Bash. The same goes for what a finished stage leaves running. Nor is anything stopped when the pipeline itself is ended by force, such as from Task Manager, except the agent it started directly.
 
 An agent call that fails temporarily (a rate limit, an overloaded service, a network error) is tried again after about 30 seconds and then after about 2 minutes. `--retries` sets the number of new attempts (default 2; 0 turns them off). `status.txt` shows each one, and `final.json` counts them under `retries`. These failures are not repeated, because waiting briefly does not help: a rejected sign-in, a used-up subscription or API quota, a prompt that is too long, a stage that exceeds `--timeout`, and any failure whose cause is not recognized.
 
@@ -295,6 +295,8 @@ A new one says how to start the CLI:
 | `git` | `script` when permission rules can name only one program (needs a POSIX shell); otherwise leave it out |
 | `code_review` | The agent's own reviewer: a `label` for the report, and either `skill` with `arguments` (a skill the agent can start by itself, plus the `permissions` it needs) or `run` (a command that reviews against the commit `{base}`). `default: true` makes `auto` use it |
 | `extends` | Another agent whose fields apply where this one has none. A file named like a bundled agent replaces it, and may extend it |
+
+Configurations from version 1 that name `{python}` or `"git": "python"` need a change: use `{node}`, and leave out `git`.
 
 Then test it. This makes one short call and shows whether the agent can read the work directory and Git history, and whether it was kept from writing and from other files:
 

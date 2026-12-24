@@ -8,6 +8,7 @@ test('a full run with uncommitted changes deletes its snapshots', async t => {
   const { repo, git, review } = pipeline(t);
   write(path.join(repo, 'extra.txt'), 'uncommitted\n');
   write(path.join(repo, 'app.py'), 'def f(x):\n    return x[2:]\n');
+  for (const [key, value] of [['diff.noprefix', 'true'], ['diff.external', 'false']]) git(['config', key!, value!]); // the user's taste
   const before = git(['status', '--porcelain']), work = await review(), status = lines(work.text('status.txt'));
   assert.deepEqual(folders(work.dir).filter(name => ['base', 'before', 'head'].includes(name)), []);
   assert.equal(work.json('final.json').complete, true);

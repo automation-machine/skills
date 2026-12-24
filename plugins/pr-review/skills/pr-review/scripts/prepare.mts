@@ -129,7 +129,7 @@ export async function snapshotUncommitted(ws: Workspace): Promise<void> {
       throw new Exit(`Could not ${what}:\n${outside(error)}\nUse --committed-only to review commits only.`);
     }
   };
-  const patch = gitBytes(ws.repo, ['diff', '--binary', 'HEAD']);
+  const patch = gitBytes(ws.repo, ['diff', '--binary', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', 'HEAD']);
   if (patch.toString('latin1').trim()) {
     change('copy uncommitted changes into the review snapshot', ['apply', '--index', '--binary', '--whitespace=nowarn'], patch);
   }

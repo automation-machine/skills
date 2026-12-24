@@ -14,6 +14,7 @@ export function evaluate(manifest: Json, folder: string): Json {
   const elapsed: number[] = [], costs: number[] = [];
   for (const item of manifest.cases as Json[]) {
     const report: Json = JSON.parse(read(path.resolve(folder, item.report)));
+    if (!Array.isArray(item.expected_defects)) throw new Error(`${item.report}: expected_defects must be a list`);
     const expected = new Set<string>(item.expected_defects), found = new Set<string>();
     totals.cases++;
     totals.known_defects += expected.size;

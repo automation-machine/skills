@@ -82,6 +82,7 @@ export function run(cmd: string[], { timeout, env, cwd, log, input, terminal = f
     };
     child.once('error', error => { if (child.pid === undefined) finish(error); });
     child.once('exit', () => {
+      clearTimeout(timer);
       drain = setTimeout(() => { // something it left behind still has the pipes
         kill(child);
         child.stdout?.destroy();
@@ -113,11 +114,11 @@ export async function pause(seconds: number): Promise<boolean> {
 
 /** Ctrl-C, SIGTERM and a closed terminal stop the agents too; in their own process groups they get no signal. */
 export function stopOnSignals(): void {
-  const terminal = [0, 1, 2].some(fd => isatty(fd)); // asked now: a closed terminal is no longer one
+  const terminal = [1, 2].some(fd => isatty(fd)); // asked now: a closed terminal is no longer one
   for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]] as const) {
     process.on(signal, () => {
-      // nohup tells a program to ignore SIGHUP, but Node undoes that when it starts. A review without any connection
-      // to a terminal was started in the background, and must outlive it.
+      // nohup tells a program to ignore SIGHUP, but Node undoes that when it starts. A review that does not write to
+      // a terminal was started in the background, and must outlive it.
       if (signal === 'SIGHUP' && !terminal) return;
       if (stopping) process.exit(code); // the second time, do not wait for the clean-up
       process.exitCode = code;

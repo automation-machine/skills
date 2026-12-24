@@ -39,7 +39,7 @@ The review takes several minutes. Start it in the background from the repository
 
 ```bash
 log=$(mktemp -t pr-review.XXXXXX); echo "$log"
-nohup node "<skill-dir>/scripts/pr_review.mts" <arguments> > "$log" 2>&1 &
+nohup node "<skill-dir>/scripts/pr_review.mts" <arguments> < /dev/null > "$log" 2>&1 &
 ```
 
 On Windows, use Git Bash, or start the same script in the background from PowerShell.
