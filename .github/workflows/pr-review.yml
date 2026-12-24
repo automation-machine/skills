@@ -44,9 +44,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: automation-machine/skills
-          ref: 848ccb1b77d8f84c7f35463285ba03ba48dd4f6f # skill version 1.13.1
+          ref: f9d708b6744d18eb9d3e2eb295982fd6ed736b1b # skill version 2.0.0
           persist-credentials: false
           path: skill
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
 
       # Claude Code needs bubblewrap and socat to run commands without exposing the token to them.
       - name: Install Claude Code
@@ -60,7 +64,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           code=0
-          python3 ../skill/plugins/pr-review/skills/pr-review/scripts/pr_review.py "$PR" \
+          node ../skill/plugins/pr-review/skills/pr-review/scripts/pr_review.mts "$PR" \
             --agent claude --no-auto-context --workdir "$RUNNER_TEMP/pr-review" || code=$?
           cat "$RUNNER_TEMP"/pr-review/*/report.md >> "$GITHUB_STEP_SUMMARY" || true
           if [[ $code == 2 ]]; then
