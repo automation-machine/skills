@@ -55,6 +55,14 @@ for (const to of ['log', 'stderr']) {
   });
 }
 
+test('reviewed code in the log does not decide', async t => {
+  const repeated = failing(t, ['if quota: raise Unauthorized  # billing\nERROR: stream disconnected before completion\n'], { to: 'log' });
+  assert.equal(await repeated.start(), true);
+  const { start, left } = failing(t, Array(2).fill('except TimeoutError:  # timed out, rate limit\nunknown model\n'), { to: 'log' });
+  assert.equal(await start(), false);
+  assert.equal(left(), 1);
+});
+
 test('an interrupt during the wait stops the review', async t => {
   const { start, left } = failing(t, Array(2).fill('API Error: 529 Overloaded'));
   replace(t, waiting, 'pause', async () => false);

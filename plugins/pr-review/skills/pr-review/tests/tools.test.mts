@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { evaluate } from '../scripts/benchmark.mts';
 import { resolveModel } from '../scripts/models.mts';
 import { help, parse } from '../scripts/options.mts';
+import { run } from '../scripts/processes.mts';
 import { json, write } from '../scripts/text.mts';
 import { environment, temporary } from './temporary.mts';
 
@@ -19,6 +21,14 @@ test('the command line', t => {
   }
   assert.equal(parse(['--help']), null);
   assert.match(help(), /--rounds \{1,2\}/);
+});
+
+test('the benchmark starts through a link to the skill, and a set but empty choice is the default', async t => {
+  const tmp = temporary(t), link = path.join(tmp, 'skill');
+  fs.symlinkSync(path.dirname(import.meta.dirname), link, 'junction');
+  assert.match((await run([process.execPath, path.join(link, 'scripts', 'benchmark.mts'), '--help'])).stdout, /^usage: /);
+  environment(t, { PR_REVIEW_CODE_REVIEW: '' });
+  assert.equal(parse([])!.codeReview, 'auto');
 });
 
 test('the newest model of a family', () => {

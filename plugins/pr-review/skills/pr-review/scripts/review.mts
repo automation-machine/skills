@@ -238,6 +238,7 @@ async function start(ws: Workspace, options: Options): Promise<{ code: number; s
   }
   if (options.checkAgent) return { code: await check(options.checkAgent), status: '' };
   if (!options.prepareOnly) checkAgents(options);
+  if (options.external) read(options.external); // a wrong path is an error now, not after the reviews
   await prepare(ws, options);
   if (options.prepareOnly) return { code: 0, status: 'PREPARED' };
   const code = await review(ws, options);

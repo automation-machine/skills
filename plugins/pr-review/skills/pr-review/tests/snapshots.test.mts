@@ -87,14 +87,20 @@ test('links in the change do not lead out of the snapshot', { skip: windows && '
   assert.equal(git(['status', '--porcelain'], { cwd: head }), '');
 });
 
-test('untracked files are reviewed also when the snapshot would ignore them', { skip: windows && 'needs symbolic links' }, async t => {
+test('untracked files are reviewed also when the snapshot would ignore them', async t => {
   // A linked .gitignore is a text file in the snapshot, and its target path then reads as a pattern.
   const { tmp, repo, git } = pipeline(t), ws = new Workspace();
   write(path.join(repo, '[x].log'), 'untracked\n');
-  fs.symlinkSync('*.log', path.join(repo, '.gitignore'));
+  const linked = path.join(repo, '.gitignore'), { lstatSync, readlinkSync } = fs;
+  if (windows) { // symbolic links need a privilege there, so only pretend
+    write(linked, '');
+    replace(t, fs, 'lstatSync', ((file: string, options: object) => file === linked ? { isSymbolicLink: () => true } : lstatSync(file, options)) as typeof lstatSync);
+    replace(t, fs, 'readlinkSync', ((file: string, options: object) => file === linked ? Buffer.from('*.log') : readlinkSync(file, options)) as typeof readlinkSync);
+  } else fs.symlinkSync('*.log', linked);
   Object.assign(ws, { repo, dir: path.join(tmp, 'ws'), headSha: 'x'.repeat(40) });
   git(['clone', '-q', repo, path.join(ws.dir, 'head')]);
   await snapshotUncommitted(ws);
+  Object.assign(fs, { lstatSync, readlinkSync });
   const tree = git(['ls-tree', 'HEAD'], { cwd: path.join(ws.dir, 'head') });
   assert.match(tree, /\[x\]\.log/);
   assert.match(tree, /120000 blob \w+\t\.gitignore/);

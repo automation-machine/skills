@@ -242,7 +242,7 @@ Every agent does intent review, judging and rebuttal with the pipeline's own pro
 - **When an agent's own reviewer gives no result**, the pipeline's prompt takes over, and "Review context" says so. `final.json` records what was used under `code_review`.
 - The judge checks the findings in the same way, whoever wrote them.
 
-A stage that exceeds `--timeout` is stopped together with the processes it started; interrupting the pipeline stops all running stages the same way. On Windows this is done with `taskkill`, which finds processes through their parents. One whose parent has already ended can be missed and keep running, for example a background command started from Git Bash.
+A stage that exceeds `--timeout` is stopped together with the processes it started; interrupting the pipeline stops all running stages the same way. On Windows this is done with `taskkill`, which finds processes through their parents. One whose parent has already ended can be missed and keep running, for example a background command started from Git Bash. Nor is anything stopped when the pipeline itself is ended by force, such as from Task Manager, except the agent it started directly.
 
 An agent call that fails temporarily (a rate limit, an overloaded service, a network error) is tried again after about 30 seconds and then after about 2 minutes. `--retries` sets the number of new attempts (default 2; 0 turns them off). `status.txt` shows each one, and `final.json` counts them under `retries`. These failures are not repeated, because waiting briefly does not help: a rejected sign-in, a used-up subscription or API quota, a prompt that is too long, a stage that exceeds `--timeout`, and any failure whose cause is not recognized.
 
@@ -362,7 +362,7 @@ The pipeline can review a PR in CI. This workflow starts when someone adds the l
 
 1. Run `claude setup-token` on your own machine and save the token, on one line without spaces, as the repository secret `CLAUDE_CODE_OAUTH_TOKEN`. Reviews then use your Claude subscription and count toward its usage limits. For an API key or another agent, see [Sign-in for each agent](#sign-in-for-each-agent).
 2. Create the label `pr-review`.
-3. Save the workflow as `.github/workflows/pr-review.yml` on the default branch. Replace `<commit SHA>` with a full commit SHA of this repository that has skill version 1.13.0 or later.
+3. Save the workflow as `.github/workflows/pr-review.yml` on the default branch. Replace `<commit SHA>` with a full commit SHA of this repository that has skill version 2.0.0 or later.
 
 ```yaml
 name: PR review

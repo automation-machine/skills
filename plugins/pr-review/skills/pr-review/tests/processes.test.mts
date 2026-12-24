@@ -64,12 +64,13 @@ test('a timeout stops the agent and what it waits for, and keeps what was printe
   assert.ok(!fs.existsSync(out));
 });
 
-test('something left in the background does not hold up the answer', { timeout: 15_000 }, async t => {
-  temporary(t);
+test('something left in the background does not hold up the answer, and is stopped', { timeout: 15_000 }, async t => {
+  const file = path.join(temporary(t), 'beat');
   // It inherits the output pipe and outlives the agent.
   const result = await run([node, '-e', `const c = require('child_process').spawn(process.execPath,
-    ['-e', ${JSON.stringify(`setTimeout(() => {}, 9000)`)}], { stdio: 'inherit', detached: true }); c.unref(); console.log('answer')`]);
+    ['-e', ${JSON.stringify(beat(file))}], { stdio: 'inherit', detached: ${windows} }); c.unref(); console.log('answer')`]);
   assert.deepEqual([result.code, result.stdout], [0, 'answer\n']);
+  if (!windows) assert.ok(size(file) > 0 && await stands(file)); // Windows cannot find what has lost its parent
 });
 
 /** A process that runs an agent as the pipeline does, and says how that ended. */
@@ -101,6 +102,12 @@ test('the agent stops when the pipeline is ended by force', { skip: !windows && 
   assert.ok(await until(() => size(file) > 0));
   child.kill('SIGKILL');
   assert.ok(await stands(file));
+});
+
+test('stopping ends a wait at once', async t => {
+  const tmp = temporary(t), script = write(path.join(tmp, 'wait.mts'), `import { pause, stopAll } from ${JSON.stringify(new URL('../scripts/processes.mts', import.meta.url).href)};
+    setTimeout(stopAll, 100); console.log(await pause(60));`);
+  assert.equal((await run([node, script], { timeout: 20 })).stdout, 'false\n');
 });
 
 test('waiting takes the time it should', async () => {

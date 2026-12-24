@@ -6,6 +6,7 @@ import * as agents from './agents.mts';
 import { classify, historical, prepareContext, textFile } from './discovery.mts';
 import { isTemporary } from './failures.mts';
 import type { Options } from './options.mts';
+import { Stopped } from './processes.mts';
 import { onPath } from './programs.mts';
 import { skillDigest, some } from './report.mts';
 import { waiting } from './runner.mts';
@@ -100,7 +101,10 @@ export async function refreshHead(ws: Workspace, ask = (cmd: string[]) => output
       if (ws.freshness === 'changed') ws.incomplete.push('PR head changed during review; review the new head before posting.');
       return;
     } catch (error) {
-      if (!(error instanceof SyntaxError) && isTemporary(outside(error)) && wait && await waiting.pause(wait)) continue;
+      if (!(error instanceof SyntaxError) && isTemporary(outside(error)) && wait) {
+        if (!await waiting.pause(wait)) throw new Stopped();
+        continue;
+      }
       ws.freshness = 'unavailable';
       ws.incomplete.push('Could not recheck the current PR head.');
       return;
@@ -133,8 +137,10 @@ export async function snapshotUncommitted(ws: Workspace): Promise<void> {
   for (const file of gitBytes(ws.repo, ['ls-files', '--others', '--exclude-standard', '-z']).toString().split('\0').filter(Boolean)) {
     const source = path.join(ws.repo, file), target = path.join(head, file);
     if (file.includes('\ufffd') && !fs.existsSync(source)) throw new Exit(`The name of this untracked file is not UTF-8: ${file}`);
+    const info = fs.lstatSync(source, { throwIfNoEntry: false });
+    if (!info) continue; // deleted since Git listed it
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    if (fs.lstatSync(source).isSymbolicLink()) {
+    if (info.isSymbolicLink()) {
       fs.writeFileSync(target, fs.readlinkSync(source, { encoding: 'buffer' }));
       links.push(file);
     } else if (isFile(source)) {

@@ -93,7 +93,7 @@ function main(args: string[]): number {
   const allowed = COMMANDS.get(command) ?? refuse(`'git ${command}' is not allowed in a review`);
   const [long, short, fixed] = allowed;
   check(command, long, short, rest);
-  const git = onPath('git') ?? refuse('git is not on PATH');
+  const git = onPath('git', false) ?? refuse('git is not on PATH');
 
   // No repository discovery, no pager, hooks or fsmonitor, no signature programs, and no opportunistic index writes
   // from git status. safe.bareRepository is a second guard on git 2.38 and later.
@@ -104,6 +104,7 @@ function main(args: string[]): number {
     // --format=%G? checks a signature: let it start a program that does nothing.
     ...['gpg', 'gpg.ssh', 'gpg.x509'].flatMap(program => ['-c', `${program}.program=false`]),
     command, ...fixed, ...rest], { cwd: root, env, stdio: 'inherit' });
+  if (result.error) refuse(`git could not be started: ${result.error.message}`);
   return result.status ?? 1;
 }
 

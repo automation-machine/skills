@@ -34,6 +34,16 @@ test('the read-only git', async t => {
     assert.notEqual(run(['-C', 'head', 'show', 'nope']).status, 0);
   });
 
+  await t.test('does not run a git from the reviewed files, or a batch file', () => {
+    const planted = ['git', 'git.exe', 'git.cmd'].map(name => path.join(head, name)), shims = path.join(tmp, 'shims'), before = process.env.PATH;
+    for (const file of planted) fs.writeFileSync(file, '@echo planted\n', { mode: 0o755 });
+    write(path.join(shims, 'git.cmd'), '@echo shim\n');
+    environment(t, { NoDefaultCurrentDirectoryInExePath: undefined, PATH: ['.', shims, before].join(path.delimiter) });
+    assert.equal(run(['log', '-1', '--format=%s'], head).stdout, 'second');
+    environment(t, { PATH: before });
+    for (const file of planted) fs.unlinkSync(file);
+  });
+
   await t.test('stays inside the snapshots', () => {
     git(tmp, ['init', '-q']);
     for (const name of [posix(tmp), '..', '.', 'runner', 'head/x', 'sources', 'sources/..', 'nope']) assert.equal(run(['-C', name, 'log']).status, 2, name);
@@ -46,7 +56,8 @@ test('the read-only git', async t => {
     for (const args of [['push'], ['config', '-l'], [], ['log', '--output=x'], ['log', '--outp=x'], ['diff', '--ext-diff'], ['show', '--textconv', 'HEAD:app.py'],
       ['diff', '--no-index', 'app.py', file], ['diff', 'app.py', file], ['diff', '--', 'app.py', file], ['diff', 'app.py', '../../secret.txt'], ['diff', 'app.py', '..\\../secret.txt'],
       ['diff', '-S', '--', 'app.py', file], ['blame', '--contents', file, 'app.py'], ['blame', '--con', file, 'app.py'], ['blame', '-S', file, 'app.py'], ['blame', `-wS${file}`, 'app.py'],
-      ['log', `-O${file}`], ['ls-files', '-X', file], ['cat-file', '--filters', 'HEAD:app.py'], ['log', '--\n'], ['-c', 'x=y', 'log'], ['log', '--pathspec-from-file=x']]) {
+      ['log', `-O${file}`], ['ls-files', '-X', file], ['cat-file', '--filters', 'HEAD:app.py'], ['log', '--\n'], ['-c', 'x=y', 'log'], ['log', '--pathspec-from-file=x'],
+      ['log', '-S', '--', `--outpu=${file}`], ['diff', 'app.py', 'C:x'], ['log', `-oX${file}`], ['blame', `--ignore-revs=${file}`, 'app.py'], ['cat-file', '--textc', 'HEAD:app.py']]) {
       const result = run(['-C', 'head', ...args]);
       assert.deepEqual([result.status, result.stdout], [2, ''], args.join(' '));
       assert.match(result.stderr, /git-ro: /);
@@ -70,5 +81,8 @@ test('the read-only git', async t => {
     environment(t, { GIT_EXTERNAL_DIFF: undefined, GIT_PAGER: undefined, GIT_DIR: undefined });
     git(head, ['show', '--ext-diff', 'HEAD']);
     assert.ok(fs.existsSync(marker), 'plain git does not start it either, so this test proves nothing');
+    fs.unlinkSync(marker);
+    git(head, ['show', '--no-patch', '--no-ext-diff', '--format=%G? %s', signed]);
+    assert.ok(fs.existsSync(marker), 'plain git does not check the signature either, so this test proves nothing');
   });
 });

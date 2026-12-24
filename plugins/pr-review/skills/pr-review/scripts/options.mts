@@ -13,14 +13,14 @@ export const flags = (env: NodeJS.ProcessEnv = process.env): Flag[] => [
   { name: 'head', value: 'REF', help: 'Review this local branch or ref (commits only) instead of the current checkout.' },
   { name: 'committed-only', help: 'Ignore uncommitted changes in the current checkout.' },
   { name: 'remote', value: 'NAME', default: 'origin', help: 'Git remote. Default: origin.' },
-  { name: 'agent', value: 'NAME', default: env.PR_REVIEW_AGENT ?? 'auto', help: 'CLI for all stages: claude, codex, copilot, one you ' +
+  { name: 'agent', value: 'NAME', default: env.PR_REVIEW_AGENT || 'auto', help: 'CLI for all stages: claude, codex, copilot, one you ' +
     'configured (see README.md), mock, or auto (the first of those three found on PATH). Default: auto.' },
   { name: 'intent-agent', value: 'NAME', help: 'CLI for the intent reviewer. Default: --agent.' },
   { name: 'code-agent', value: 'NAME', help: 'CLI for the code reviewer. Default: --agent.' },
   { name: 'judge-agent', value: 'NAME', help: 'CLI for the judge. Default: --agent. A different model is recommended.' },
   { name: 'check-agent', value: 'NAME', help: 'Test whether an agent can do its part in a review, and what it is kept from. Makes one short ' +
     'call to it.' },
-  { name: 'code-review', value: 'WHICH', choices: ['auto', 'builtin', 'own'], default: env.PR_REVIEW_CODE_REVIEW ?? 'auto',
+  { name: 'code-review', value: 'WHICH', choices: ['auto', 'builtin', 'own'], default: env.PR_REVIEW_CODE_REVIEW || 'auto',
     help: "auto: the agent's own code reviewer where that is its default (Claude's /code-review), else the pipeline's. builtin: the agent's " +
       "own whenever it has one (also codex exec review). own: always the pipeline's. A failed one is replaced by the pipeline's. Default: auto." },
   { name: 'only', value: 'REVIEWER', choices: ['intent', 'code'], help: 'Run only one reviewer.' },
@@ -30,12 +30,12 @@ export const flags = (env: NodeJS.ProcessEnv = process.env): Flag[] => [
   { name: 'external', value: 'FILE', help: 'A file with another review to normalize and judge as well.' },
   { name: 'rounds', value: 'N', number: true, choices: ['1', '2'], default: '2', help: '1: judge once. 2: one rebuttal and re-judge round for ' +
     'uncertain findings. Default: 2.' },
-  { name: 'judge-batch', value: 'N', number: true, default: env.PR_REVIEW_JUDGE_BATCH ?? '6', help: 'Findings per judge process. Default: 6.' },
+  { name: 'judge-batch', value: 'N', number: true, default: env.PR_REVIEW_JUDGE_BATCH || '6', help: 'Findings per judge process. Default: 6.' },
   { name: 'description', value: 'FILE', help: "A description file you wrote, for local changes. Treated as the author's claims." },
-  { name: 'timeout', value: 'SECONDS', number: true, default: env.PR_REVIEW_TIMEOUT ?? '1800', help: 'Seconds per agent call. Default: 1800.' },
-  { name: 'retries', value: 'N', number: true, default: env.PR_REVIEW_RETRIES ?? '2', help: 'New attempts for an agent call that fails ' +
+  { name: 'timeout', value: 'SECONDS', number: true, default: env.PR_REVIEW_TIMEOUT || '1800', help: 'Seconds per agent call. Default: 1800.' },
+  { name: 'retries', value: 'N', number: true, default: env.PR_REVIEW_RETRIES || '2', help: 'New attempts for an agent call that fails ' +
     'temporarily, such as on a rate limit or a network error. 0 turns this off. Default: 2.' },
-  { name: 'max-parts', value: 'N', number: true, default: env.PR_REVIEW_MAX_PARTS ?? '8', help: 'Most code reviewers a large change is divided ' +
+  { name: 'max-parts', value: 'N', number: true, default: env.PR_REVIEW_MAX_PARTS || '8', help: 'Most code reviewers a large change is divided ' +
     'between; each one costs a full code review. 1 turns this off. Default: 8.' },
   { name: 'include-generated', help: 'Also review lockfiles and files that the target branch marks linguist-generated.' },
   { name: 'workdir', value: 'DIRECTORY', help: 'Where review workspaces are created. Default: $PR_REVIEW_WORKDIR or the temp directory.' },

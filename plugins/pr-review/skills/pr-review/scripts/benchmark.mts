@@ -51,12 +51,14 @@ export function evaluate(manifest: Json, folder: string): Json {
     adjudication_kind: kind, provisional: Boolean(totals.unadjudicated_findings || totals.incomplete_reviews || kind !== 'human') };
 }
 
-if (process.argv[1] === import.meta.filename) {
-  const manifest = process.argv[2];
-  if (manifest) {
+if (import.meta.main) {
+  const manifest = process.argv[2], usage = 'usage: benchmark.mts <manifest>';
+  if (manifest === '-h' || manifest === '--help') {
+    console.log(usage);
+  } else if (manifest) {
     console.log(json(evaluate(JSON.parse(read(manifest)), path.dirname(path.resolve(manifest)))));
   } else {
-    console.error('usage: benchmark.mts <manifest>');
+    console.error(usage);
     process.exitCode = 2;
   }
 }
