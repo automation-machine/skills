@@ -200,10 +200,9 @@ function scenarios(top: string, history: number): Scenario[] {
 
 function configureAgents(dir: string): string {
   fs.mkdirSync(dir);
-  const script = posix(path.join(skill, 'scripts/mock_agent.py')); // one mock for both languages
+  const script = posix(path.join(skill, 'scripts/mock_agent.mts')); // one mock for both languages
   const review = { label: 'mock built-in review', run: [script, '--built-in-review'] };
-  const interpreter = execFileSync(python, ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim();
-  fs.writeFileSync(path.join(dir, 'mock.json'), JSON.stringify({ command: interpreter, run: [script, '{prompt_file}'], code_review: review }));
+  fs.writeFileSync(path.join(dir, 'mock.json'), JSON.stringify({ command: process.execPath, run: [script, '{prompt_file}'], code_review: review }));
   fs.writeFileSync(path.join(dir, 'mock-skill.json'), JSON.stringify({ extends: 'mock',
     code_review: { label: 'Mock skill', skill: 'mock-review', arguments: 'medium', default: true } }));
   for (const name of fs.existsSync(recordings) ? fs.readdirSync(recordings) : []) {

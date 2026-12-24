@@ -4,9 +4,12 @@ import path from 'node:path';
 import { find } from './programs.mts';
 import { compare } from './text.mts';
 
-/** About 40,000 tokens of diff, which leaves a reviewer room to read the surrounding code. */
-export const PART_CHARS = 150_000;
-export const PART_FILES = 40;
+/** The recommended size of a part. */
+export const limits = {
+  /** About 40,000 tokens of diff, which leaves a reviewer room to read the surrounding code. */
+  chars: 150_000,
+  files: 40,
+};
 
 // Lockfiles cannot run by themselves. Other generated files, such as bundles, can: a file name alone must not
 // exempt them, because the PR author chooses it. The target branch can, in .gitattributes.
@@ -45,7 +48,7 @@ export function fileDiffs(patch: Buffer, entries: string[][], one: (entry: strin
  * `oversized` says that a part had to exceed the recommended size.
  */
 export function planParts(sizes: [path: string, size: number][], maxParts: number,
-  { chars = PART_CHARS, files = PART_FILES } = {}): { parts: string[][]; oversized: boolean } {
+  { chars = limits.chars, files = limits.files } = {}): { parts: string[][]; oversized: boolean } {
   const ordered = [...sizes].sort(([a], [b]) => compare(a, b));
   for (let scale = 1; ; scale *= 1.1) {
     const parts: string[][] = [];

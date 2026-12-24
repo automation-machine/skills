@@ -1,8 +1,8 @@
 {
-  "command": "{python}",
-  "run": ["{skill_dir}/scripts/mock_agent.py", "{prompt_file}"],
+  "command": "{node}",
+  "run": ["{skill_dir}/scripts/mock_agent.mts", "{prompt_file}"],
   "code_review": {
     "label": "mock built-in review",
-    "run": ["{skill_dir}/scripts/mock_agent.py", "--built-in-review"]
+    "run": ["{skill_dir}/scripts/mock_agent.mts", "--built-in-review"]
   }
 }

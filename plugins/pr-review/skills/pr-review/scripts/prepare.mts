@@ -91,11 +91,11 @@ async function resolveLocal(ws: Workspace, options: Options): Promise<string> {
 }
 
 /** Whether the pull request still has the head that was reviewed. */
-export async function refreshHead(ws: Workspace): Promise<void> {
+export async function refreshHead(ws: Workspace, ask = (cmd: string[]) => output(cmd, ws.repo)): Promise<void> {
   if (!ws.pr) return;
   for (const wait of [5, 15, 0]) { // a hiccup here must not cost a finished review
     try {
-      const { headRefOid } = JSON.parse(await output(['gh', 'pr', 'view', String(ws.pr.number), '--json', 'headRefOid'], ws.repo));
+      const { headRefOid } = JSON.parse(await ask(['gh', 'pr', 'view', String(ws.pr.number), '--json', 'headRefOid']));
       ws.freshness = headRefOid === ws.headSha ? 'current' : 'changed';
       if (ws.freshness === 'changed') ws.incomplete.push('PR head changed during review; review the new head before posting.');
       return;

@@ -16,7 +16,7 @@ test('a small change is one part', () => {
 test('every file is in exactly one part', () => {
   const sizes = files(200, 9_000), { parts, oversized } = scope.planParts([...sizes].reverse(), 20);
   assert.deepEqual(parts.flat(), sizes.map(([name]) => name));
-  assert.ok(parts.every(part => 9_000 * part.length <= scope.PART_CHARS));
+  assert.ok(parts.every(part => 9_000 * part.length <= scope.limits.chars));
   assert.equal(oversized, false);
 });
 
@@ -28,7 +28,7 @@ test('the cap is kept and disclosed', () => {
 });
 
 test('one huge file is disclosed', () => {
-  assert.deepEqual(scope.planParts([['a', 1], ['big', scope.PART_CHARS + 1]], 8), { parts: [['a'], ['big']], oversized: true });
+  assert.deepEqual(scope.planParts([['a', 1], ['big', scope.limits.chars + 1]], 8), { parts: [['a'], ['big']], oversized: true });
 });
 
 test('the target branch decides what is generated', t => {

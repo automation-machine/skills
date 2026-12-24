@@ -83,7 +83,8 @@ function cases(top: string): [string, unknown[]][] {
   const repo = build(top), list: [string, unknown[]][] = [];
   const names = [...several(400, file), 'a', 'openspec', 'openspec/changes', 'x/openspec/changes/archive', 'docs/archive', 'archive'];
   for (const name of names) for (const f of ['classify', 'historical', 'document']) list.push([f, [name]]);
-  for (let i = 0; i < 300; i++) list.push(['terms', [several(random(5), file), text(60)]], ['references', [text(40).replace(/^/, pick(['', 'references:', 'references:\n- '])) ]]);
+  // U+FEFF is white space in JavaScript, but not in Python.
+  for (let i = 0; i < 300; i++) list.push(['terms', [several(random(5), file), text(60).replaceAll('\ufeff', '')]], ['references', [text(40).replaceAll('\ufeff', '').replace(/^/, pick(['', 'references:', 'references:\n- '])) ]]);
   for (let i = 0; i < 40; i++) list.push(['parts', [several(random(120), () => file()).filter((f, n, all) => all.indexOf(f) === n).map(f => [f, random(pick([10, 9000, 200_000]))]), 1 + random(9)]]);
 
   const base = checkout(top, 'base', repo, 'main');
@@ -149,7 +150,7 @@ agents.host.claudeCommandsWork = () => true;
 const comparable = (value: unknown): string => JSON.stringify(value, (key, v) => {
   if (/\.json$/.test(key) && typeof v === 'string') return JSON.parse(v);
   return typeof v !== 'string' ? v : v.replace(/(?:'[^'\n]*'|[^\s('`]+)(?: -I)? (?:'[^'\n]*\/runner\/git_ro\.\w+'|[^\s'`]*\/runner\/git_ro\.\w+)/g, '<GIT-RO>')
-    .replace(/'?<DIR>\/work\/runner\/git-ro'?/g, '<GIT-RO>').replace(/^.*[\\/](?:python[\w.]*|node)(?:\.exe)?$/i, '<INTERPRETER>').replace('{python}', '<INTERPRETER>').replace('mock_agent.mts', 'mock_agent.py');
+    .replace(/'?<DIR>\/work\/runner\/git-ro'?/g, '<GIT-RO>').replace(/^.*[\\/](?:python[\w.]*|node)(?:\.exe)?$/i, '<INTERPRETER>').replace('{node}', '<INTERPRETER>');
 });
 
 // ------------------------------------------------------------------ the git wrapper
