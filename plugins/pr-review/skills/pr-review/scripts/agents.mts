@@ -251,6 +251,29 @@ export function command(name: string, mode: Mode, workdir: string, argument: str
   return { cmd: [...host.program(fill(spec.command, values)), ...args], env: environment(spec, values) };
 }
 
+/**
+ * Files in the home directory that Claude Code's sandbox on Linux may create, empty, to keep commands from creating them.
+ * One that is left behind changes the user's next login: an empty .bash_profile makes Bash skip .profile.
+ */
+const STARTUP_FILES = ['.bash_profile', '.bash_login', '.bash_logout', '.bashrc', '.profile', '.zshenv', '.zprofile', '.zshrc', '.zlogin', '.gitconfig'];
+const absent = new Map<string, string[]>();
+
+/** The startup files that were not there when the first agent was started. Later, one may be there because of an agent. */
+function absentStartupFiles(): string[] {
+  const home = os.homedir();
+  if (!absent.has(home)) absent.set(home, STARTUP_FILES.map(name => path.join(home, name)).filter(file => !fs.existsSync(file)));
+  return absent.get(home)!;
+}
+
+function deleteEmpty(files: string[]): void {
+  for (const file of files) {
+    try {
+      const info = fs.lstatSync(file);
+      if (info.isFile() && !info.size) fs.unlinkSync(file);
+    } catch { /* it is not there */ }
+  }
+}
+
 /** Run an agent in a new process, with its answer in `out`. `timeout` is in seconds. */
 export async function call(name: string, mode: Mode, workdir: string, argument: string, out: string, timeout: number, stage = '',
   cwd = workdir): Promise<{ code: number; stderr: string }> {
@@ -258,12 +281,15 @@ export async function call(name: string, mode: Mode, workdir: string, argument: 
   // What is not the answer goes to a log: the progress of an agent that writes its answer to a file, the error output
   // of others, and all that was printed before a timeout.
   const toFile = mode !== 'review' && load(name).answer === 'file', log = out + '.log';
+  const placeholders = process.platform === 'linux' && load(name).linux_sandbox === 'claude' ? absentStartupFiles() : [];
   let result;
   try {
     result = await run(cmd, { timeout, env, cwd, log: toFile ? log : undefined });
   } catch (error) {
     if (error instanceof Timeout && !toFile) fs.writeFileSync(log, error.stdout + error.stderr);
     throw error;
+  } finally {
+    deleteEmpty(placeholders);
   }
   const empty = () => !isFile(out) || !fs.statSync(out).size;
   if (toFile) {

@@ -2,6 +2,10 @@
 
 What each version changes for those who use the skill. The first number goes up when something you have set up may stop working.
 
+## 2.0.2 (2026-12-24)
+
+- On Linux, a review with Claude no longer leaves empty files such as `~/.bash_profile` in your home directory. Bash skips `~/.profile` when that file is there, so programs in `~/.local/bin` could disappear from `PATH`. If you ran an earlier version on Linux and have an empty `~/.bash_profile` that you did not make, delete it.
+
 ## 2.0.1 (2026-12-24)
 
 - State everything the skill needs, in `SKILL.md` and in the READMEs. `bubblewrap` and `socat` on Linux, and an up-to-date agent CLI, were easy to miss.

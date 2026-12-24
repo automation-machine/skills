@@ -253,3 +253,16 @@ test('the check notices what an agent can and cannot do', async t => {
   assert.equal(code, 1);
   assert.match(out, /not signed in/);
 });
+
+test('empty startup files that the sandbox of Claude leaves in the home directory are deleted', { skip: process.platform !== 'linux' && 'only Linux has them' }, async t => {
+  const tmp = temporary(t), home = path.join(tmp, 'home'), out = path.join(tmp, 'out');
+  write(path.join(home, '.zshrc'), ''); // the user's own
+  environment(t, { HOME: home });
+  fakeAgent(tmp, `import fs from 'node:fs'; const home = process.env.HOME;
+    fs.writeFileSync(home + '/.bash_profile', ''); fs.writeFileSync(home + '/.profile', 'x'); fs.writeFileSync(home + '/other', '');
+    console.log('fine'); process.exitCode = 1;`, { linux_sandbox: 'claude' });
+  for (let i = 0; i < 2; i++) {
+    await agents.call('fake', 'prompt', tmp, 'p.md', out, 30);
+    assert.deepEqual(fs.readdirSync(home).sort(), ['.profile', '.zshrc', 'other']);
+  }
+});
