@@ -14,10 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, python: "3.9" } # oldest supported version; not built for newer Ubuntu
-          - { os: ubuntu-latest, python: "3.14" }
-          - { os: windows-latest, python: "3.9" }
-          - { os: windows-latest, python: "3.14" }
+          - { os: ubuntu-latest, node: "24.12.0" } # oldest supported version
+          - { os: ubuntu-latest, node: "26" }
+          - { os: windows-latest, node: "24.12.0" }
+          - { os: windows-latest, node: "26" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     defaults:
@@ -28,8 +28,24 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-node@v7
         with:
-          python-version: ${{ matrix.python }}
+          node-version: ${{ matrix.node }}
       - name: Run tests
-        run: python -m unittest discover -s tests -v
+        run: node --test "tests/*.test.mts"
+
+  types:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Check types
+        run: |
+          echo '{}' > "$RUNNER_TEMP/package.json"
+          npm install --prefix "$RUNNER_TEMP" --no-audit --no-fund typescript@5.9 @types/node@24
+          "$RUNNER_TEMP/node_modules/.bin/tsc" -p plugins/pr-review/skills/pr-review --typeRoots "$RUNNER_TEMP/node_modules/@types"

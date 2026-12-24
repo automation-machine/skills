@@ -1,7 +1,7 @@
 ---
 name: pr-review
 metadata:
-  version: "1.13.1"
+  version: "2.0.0"
   category: Coding
 description: Intent-aware review of a pull request or of local changes, with independent reviewers and a blinded judge, each in a fresh agent process. Checks intent, architecture, evidence and documentation alongside correctness, security and maintainability. Use when the user explicitly asks for /pr-review or $pr-review. With a PR number or URL it reviews that PR; without one it reviews the local working tree, including uncommitted changes, against the default branch.
 ---
@@ -39,10 +39,10 @@ The review takes several minutes. Start it in the background from the repository
 
 ```bash
 log=$(mktemp -t pr-review.XXXXXX); echo "$log"
-nohup python3 "<skill-dir>/scripts/pr_review.py" <arguments> > "$log" 2>&1 &
+nohup node "<skill-dir>/scripts/pr_review.mts" <arguments> > "$log" 2>&1 &
 ```
 
-On Windows, use Git Bash, or start the same script in the background from PowerShell. Use `python` instead of `python3`, which there is often only a Microsoft Store shortcut.
+On Windows, use Git Bash, or start the same script in the background from PowerShell.
 
 1. After a few seconds, find the line `WORKDIR <path>` in the log. Fetching a pull request comes first, so wait while there is no error. If the command ended without that line, report the error and stop.
 2. Every 30 to 60 seconds, read the end of `<path>/status.txt` and say briefly which stage is running. After `temporary failure` the stage tries again by itself; do not restart the review.
@@ -64,13 +64,14 @@ Present `report.md` once, as it is: the recommendation, the counts, and then wha
 Posting submits the whole report as one review comment. Show that exact report as the proposed comment and get approval first. Then post it without a new review:
 
 ```bash
-python3 "<skill-dir>/scripts/pr_review.py" --post-report "<workdir>/report.md" --approved-head "<reviewed SHA>"
+node "<skill-dir>/scripts/pr_review.mts" --post-report "<workdir>/report.md" --approved-head "<reviewed SHA>"
 ```
 
 An incomplete report is refused unless the user approved posting it as incomplete; then add `--allow-incomplete`. If the user approves only some findings, show that exact text and post it with the host's GitHub tools instead. The recommendation is advisory: approving the pull request is a separate action.
 
 ## If it cannot run
 
+- **`node` is missing, or reports an unknown file extension `.mts` or a syntax error:** the pipeline needs Node.js 24.12 or newer. Tell the user; do not install it yourself.
 - **Sandbox, network or permission errors:** report the failing step and the log, and point to "Headless and sandboxed hosts" in `README.md`. Do not work around a restriction.
 - **No `gh`:** it is needed for pull requests and posting. `--head <ref>` reviews a local ref without it.
 - **To test the setup:** `--agent mock` runs the whole pipeline without tokens.

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { installGitRo } from '../scripts/agents.mts';
 import { posix, write } from '../scripts/text.mts';
-import { commit, git } from './parity/fixture.mts';
+import { commit, git } from './repository.mts';
 import { environment, temporary } from './temporary.mts';
 
 test('the read-only git', async t => {

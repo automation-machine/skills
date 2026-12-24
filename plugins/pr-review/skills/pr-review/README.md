@@ -74,7 +74,7 @@ flowchart LR
     Im -->|low| OP["Optional"]
 ```
 
-The disposition rule is `disposition()` in `scripts/pr_review.py`. The diagrams in this section are kept in step with the code: `tests/test_readme_flows.py` walks the disposition diagram for every finding shape and checks the gate, the decision kinds, the flags and the report layout against the code, so a change to either fails the tests until both agree.
+The disposition rule is `disposition()` in `scripts/findings.mts`. The diagrams in this section are kept in step with the code: `tests/readme.test.mts` walks the disposition diagram for every finding shape and checks the gate, the decision kinds, the flags and the report layout against the code, so a change to either fails the tests until both agree.
 
 ### Open questions and decisions
 
@@ -103,7 +103,7 @@ flowchart TD
     CF --> R["report.md: Decide: question?<br/>numbered options with pros and cons<br/>Recommendation: reason<br/>evidence folded under Why this needs a decision"]
 ```
 
-The rules are in the [reviewer output contract](prompts/reviewer-output.md) (answer before asking), [finding format](prompts/finding-format.md) (the decision fields), [normalize](prompts/normalize.md) and [repair](prompts/repair.md) (keeping questions intact), the [judge prompt](prompts/judge.md) (answering the question before confirming it), `decision_errors()` (validation) and `render_decision()` (report layout) in `scripts/pr_review.py`.
+The rules are in the [reviewer output contract](prompts/reviewer-output.md) (answer before asking), [finding format](prompts/finding-format.md) (the decision fields), [normalize](prompts/normalize.md) and [repair](prompts/repair.md) (keeping questions intact), the [judge prompt](prompts/judge.md) (answering the question before confirming it), `decisionErrors()` in `scripts/contract.mts` (validation) and `renderDecision()` in `scripts/report.mts` (report layout).
 
 
 ## Install and run
@@ -118,24 +118,24 @@ ln -s ~/.agents/skills/pr-review ~/.claude/skills/pr-review           # Claude C
 The skill lives in your personal directory, not in the repository under review, so a pull request cannot change the reviewer's own instructions. Below, `<skill-dir>` is the installed directory, for example `~/.agents/skills/pr-review`. A plugin install puts it under the CLI's plugin cache instead. Start a new CLI session if the skill is not discovered.
 
 ```sh
-python3 <skill-dir>/scripts/pr_review.py --help
+node <skill-dir>/scripts/pr_review.mts --help
 ```
 
 From a repository, invoke `/pr-review` (Claude Code, Copilot CLI), `$pr-review` (Codex), or run the script:
 
 ```sh
-python3 <skill-dir>/scripts/pr_review.py 123 --agent codex
-python3 <skill-dir>/scripts/pr_review.py 123 --external other-review.txt   # also judge another review's findings
-python3 <skill-dir>/scripts/pr_review.py 123 --parallel   # both reviewers at once: faster, more tokens
-python3 <skill-dir>/scripts/pr_review.py --base main --committed-only
-python3 <skill-dir>/scripts/pr_review.py --head feature --base main
-python3 <skill-dir>/scripts/pr_review.py --prepare-only --base main
-python3 <skill-dir>/scripts/pr_review.py --agent mock --base main
+node <skill-dir>/scripts/pr_review.mts 123 --agent codex
+node <skill-dir>/scripts/pr_review.mts 123 --external other-review.txt   # also judge another review's findings
+node <skill-dir>/scripts/pr_review.mts 123 --parallel   # both reviewers at once: faster, more tokens
+node <skill-dir>/scripts/pr_review.mts --base main --committed-only
+node <skill-dir>/scripts/pr_review.mts --head feature --base main
+node <skill-dir>/scripts/pr_review.mts --prepare-only --base main
+node <skill-dir>/scripts/pr_review.mts --agent mock --base main
 ```
 
 Without a PR or `--head`, local review includes staged, unstaged and untracked changes. Ignored files are not included. Local refs are used as supplied; refresh them before review when current upstream context is needed. PR mode fetches the target and head, checks their initial consistency, and rechecks the live head before writing the report. For a merged pull request, the base is the target branch as it was at the merge (the merge commit's first parent), because the current tip already contains the change and any later fixes. Pass `--base` to override. Fetches do not import remote tags.
 
-Requirements: Python 3.9+, Git, and one authenticated agent CLI. The pipeline runs from Bash and PowerShell alike; `gh` is also needed for PRs and posting. `--agent mock` exercises mechanics with canned findings, not a real review.
+Requirements: Node.js 24.12 or newer, Git, and one authenticated agent CLI. The scripts are TypeScript that Node runs as it is, so there is nothing to build and no npm package to install. The pipeline runs from Bash and PowerShell alike; `gh` is also needed for PRs and posting. `--agent mock` exercises mechanics with canned findings, not a real review.
 
 ## Discovering governing context
 
@@ -167,7 +167,7 @@ An OpenSpec store or reference named in `openspec/config.yaml` is selected the s
 Other external links are inventoried, not fetched or executed. Supply a repository at an explicit revision:
 
 ```sh
-python3 <skill-dir>/scripts/pr_review.py 123 --context-source billing=/absolute/billing-service@origin/main
+node <skill-dir>/scripts/pr_review.mts 123 --context-source billing=/absolute/billing-service@origin/main
 ```
 
 The revision resolves to a commit and is copied under `sources/`; `final.json` records its identity. For OpenSpec store-only projects, supply the configured store name. Store routing follows OpenSpec's own root resolution: a `store:` line in `openspec/config.yaml` (or the `config.yml` alias) applies only when that `openspec/` directory has neither `specs/` nor `changes/`, even an archive-only one; otherwise OpenSpec uses the project's own folders and ignores the line. A missing store that applies makes the review incomplete. Stores listed under `references:` are read-only upstream context: a missing one is reported as a warning and does not block the review. Other unavailable governing links are recorded by the reviewers in `missing_context` and reported as limitations. Machine-wide default stores are never selected implicitly. Context selection and source status still require judgment: filenames and document agreement are not proof of correctness or approval.
@@ -242,7 +242,7 @@ Every agent does intent review, judging and rebuttal with the pipeline's own pro
 - **When an agent's own reviewer gives no result**, the pipeline's prompt takes over, and "Review context" says so. `final.json` records what was used under `code_review`.
 - The judge checks the findings in the same way, whoever wrote them.
 
-A stage that exceeds `--timeout` is stopped together with every process it started; interrupting the pipeline stops all running stages the same way.
+A stage that exceeds `--timeout` is stopped together with the processes it started; interrupting the pipeline stops all running stages the same way. On Windows this is done with `taskkill`, which finds processes through their parents. One whose parent has already ended can be missed and keep running, for example a background command started from Git Bash.
 
 An agent call that fails temporarily (a rate limit, an overloaded service, a network error) is tried again after about 30 seconds and then after about 2 minutes. `--retries` sets the number of new attempts (default 2; 0 turns them off). `status.txt` shows each one, and `final.json` counts them under `retries`. These failures are not repeated, because waiting briefly does not help: a rejected sign-in, a used-up subscription or API quota, a prompt that is too long, a stage that exceeds `--timeout`, and any failure whose cause is not recognized.
 
@@ -257,7 +257,7 @@ How strictly an agent is kept to reading depends on its CLI:
 - **Copilot** loads no custom instructions or built-in MCP servers, is denied writes, and may run only `grep`, `ls`, `cat`, `head`, `tail`, `wc` and the git wrapper.
 - **An agent you add** is restricted only by the arguments you give it. The report says so.
 
-Reviewers run git through `git_ro.py`, a wrapper limited to history commands that accepts only options known to be harmless, written in full. Options that write files, run programs or read files outside the snapshot (`--output`, external diff, textconv, `--no-index`) are refused. It works only on the review snapshots (`-C base`, `head`, `before` or `sources/<name>`) and points git at the snapshot's own `.git`, so a repository planted inside the PR's files is never used. Prompts alone do not enforce isolation, and some CLIs may still load instruction files while reading snapshots. The judge cannot recover findings a reviewer never produced.
+Reviewers run git through `git_ro.mts`, a wrapper limited to history commands that accepts only options known to be harmless, written in full. Options that write files, run programs or read files outside the snapshot (`--output`, external diff, textconv, `--no-index`) are refused. It works only on the review snapshots (`-C base`, `head`, `before` or `sources/<name>`) and points git at the snapshot's own `.git`, so a repository planted inside the PR's files is never used. Prompts alone do not enforce isolation, and some CLIs may still load instruction files while reading snapshots. The judge cannot recover findings a reviewer never produced.
 
 ### Add an agent
 
@@ -299,7 +299,7 @@ A new one says how to start the CLI:
 Then test it. This makes one short call and shows whether the agent can read the work directory and Git history, and whether it was kept from writing and from other files:
 
 ```sh
-python3 <skill-dir>/scripts/pr_review.py --check-agent my-agent
+node <skill-dir>/scripts/pr_review.mts --check-agent my-agent
 ```
 
 ### Isolation of Claude
@@ -321,24 +321,24 @@ On MXC-compatible Windows hosts, Codex stages use the MXC sandbox because the le
 
 The host session needs to be able to:
 
-- run `python3` from the skill directory
+- run `node` with the script in the skill directory
 - reach GitHub (`gh`, `git fetch`, and for referenced repositories also `git ls-remote` and `git clone`)
 - read the checkouts beside the reviewed repository, or under `PR_REVIEW_CONTEXT_ROOTS`, for referenced repositories
 - write the work directory and the repository's `.git`
 
 `--no-auto-context` removes the referenced-repository requirements.
 
-Each stage then starts its own CLI process with read-only permissions. These setups were verified on 2026-11-04 with Claude Code 2.1.318, Codex CLI 0.166.0 and Copilot CLI 1.0.105:
+Each stage then starts its own CLI process with read-only permissions. These setups were verified on 2026-11-04 with Claude Code 2.1.318, Codex CLI 0.166.0 and Copilot CLI 1.0.105, when the skill was still started with `python3`:
 
 | Host | Works with | Fails without it |
 |---|---|---|
 | `claude -p` | `--allowedTools Bash Read` | Shell commands need approval that a headless session cannot give. |
-| `copilot -p` | Shell permission for the launch commands (for example `--allow-tool 'shell(python3)'`, plus `nohup`, `mktemp`, `cat`, `tail` and `sleep`) **and** `--add-dir <skill-dir>` | Copilot's path check blocks the skill's script even when the shell command is allowed. |
+| `copilot -p` | Shell permission for the launch commands (for example `--allow-tool 'shell(node)'`, plus `nohup`, `mktemp`, `cat`, `tail` and `sleep`) **and** `--add-dir <skill-dir>` | Copilot's path check blocks the skill's script even when the shell command is allowed. |
 | `codex exec` with `--agent codex` | `--sandbox danger-full-access` | The default `workspace-write` sandbox blocks network and `.git` writes. Even with network, `.git` and `~/.codex` made writable, nested `codex exec` stages cannot start inside it (app-server socket error). |
 
 A host that cannot start the pipeline reports the denied step and stops. It does not review the change itself.
 
-On Windows, run the Python launcher from the repository root in PowerShell or Git Bash. Use a Windows Python installation (`python`; `python3` is often only a Microsoft Store shortcut) and put Git for Windows on `PATH`. The pipeline itself needs no Bash, but Claude Code uses the Bash that comes with Git for Windows. A CLI installed by npm is started through Node, not through its batch file. The headless reviewer still needs read access to the review snapshot under its configured sandbox. If that access is denied, check the per-stage log and the host sandbox setup before retrying.
+On Windows, run the script from the repository root in PowerShell or Git Bash, with Git for Windows on `PATH`. The pipeline itself needs no Bash, but Claude Code uses the Bash that comes with Git for Windows. A CLI installed by npm is started through Node, not through its batch file. The headless reviewer still needs read access to the review snapshot under its configured sandbox. If that access is denied, check the per-stage log and the host sandbox setup before retrying.
 
 On an [MXC-compatible Windows host](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility), use MXC if the legacy sandbox denies access to the review snapshot. This PowerShell example selects MXC for one review and keeps the Codex reviewers read-only. Replace `294` with the PR number and adjust the skill path if needed.
 
@@ -346,7 +346,7 @@ On an [MXC-compatible Windows host](https://learn.chatgpt.com/docs/windows/windo
 $previousReviewArgs = $env:PR_REVIEW_CODEX_ARGS
 try {
     $env:PR_REVIEW_CODEX_ARGS = '--ignore-user-config --ignore-rules --ephemeral -c sandbox_mode="read-only" -c windows.sandbox="mxc" -c approval_policy="never"'
-    python "$HOME/.agents/skills/pr-review/scripts/pr_review.py" 294 --agent codex
+    node "$HOME/.agents/skills/pr-review/scripts/pr_review.mts" 294 --agent codex
 } finally {
     $env:PR_REVIEW_CODEX_ARGS = $previousReviewArgs
 }
@@ -415,6 +415,10 @@ jobs:
           persist-credentials: false
           path: skill
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
       # Claude Code needs bubblewrap and socat to run commands without exposing the token to them.
       - name: Install Claude Code
         run: |
@@ -427,7 +431,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           code=0
-          python3 ../skill/plugins/pr-review/skills/pr-review/scripts/pr_review.py "$PR" \
+          node ../skill/plugins/pr-review/skills/pr-review/scripts/pr_review.mts "$PR" \
             --agent claude --no-auto-context --workdir "$RUNNER_TEMP/pr-review" || code=$?
           cat "$RUNNER_TEMP"/pr-review/*/report.md >> "$GITHUB_STEP_SUMMARY" || true
           if [[ $code == 2 ]]; then
@@ -475,23 +479,23 @@ To use another agent, change the secret, the install step and `--agent`. Only th
 Present the exact report that would be posted, then obtain approval under the host workspace's rules. Posting is separate from reviewing:
 
 ```sh
-python3 <skill-dir>/scripts/pr_review.py --post-report /path/report.md --approved-head <full-reviewed-SHA>
+node <skill-dir>/scripts/pr_review.mts --post-report /path/report.md --approved-head <full-reviewed-SHA>
 ```
 
 This checks report integrity, completeness, repository identity and current PR head without rerunning reviewers. It posts the whole report as one review comment, not inline comments. An incomplete report, such as one stopped by the intent gate, is refused unless `--allow-incomplete` is added after the user approved posting it with its incomplete headline. No approval or merge verdict is submitted. A report exceeding GitHub's comment limit is rejected rather than silently shortened. For approval of selected findings only, use the host's GitHub tools to submit exactly that subset.
 
 ## Validation and evaluation
 
-Testing happens at three levels, from cheapest to most expensive. Run the first two levels for every change. Run the third after changes to the prompts, `agents.py`, an agent configuration, output validation or completion rules. Documentation-only changes do not need a live run. Record what you ran in the pull request description, with each run's `skill_digest` from `final.json`.
+Testing happens at three levels, from cheapest to most expensive. Run the first two levels for every change. Run the third after changes to the prompts, `agents.mts`, an agent configuration, output validation or completion rules. Documentation-only changes do not need a live run. Record what you ran in the pull request description, with each run's `skill_digest` from `final.json`.
 
 ### 1. Mock run and preparation (no tokens)
 
 ```sh
-python3 -m unittest discover -s <skill-dir>/tests -v   # decisions, regressions, and README flows against the code
+node --test "<skill-dir>/tests/*.test.mts"   # decisions, regressions, and README flows against the code
 # From the repository under review: the whole pipeline with canned findings, no agents
-python3 <skill-dir>/scripts/pr_review.py --agent mock --base main --workdir /tmp/pr-review-mock
+node <skill-dir>/scripts/pr_review.mts --agent mock --base main --workdir /tmp/pr-review-mock
 # Real fetch, snapshots, discovery and store routing, no agents
-python3 <skill-dir>/scripts/pr_review.py <merged-PR> --agent mock --prepare-only --workdir /tmp/pr-review-check
+node <skill-dir>/scripts/pr_review.mts <merged-PR> --agent mock --prepare-only --workdir /tmp/pr-review-check
 ```
 
 The mock run exercises every stage, validation and report rendering, including a decision without a recommendation. `PR_REVIEW_MOCK_BAD_FORMAT_STAGE=intent` breaks the intent answer, including a decision in the old format, so the format repair must fix it. In the `--prepare-only` output, check `meta/preparation.json`:
@@ -507,7 +511,7 @@ Check that each CLI answers with the intended model and effort, can read what it
 
 ```sh
 PR_REVIEW_CODEX_MODEL=gpt-6.1-sol PR_REVIEW_CODEX_EFFORT=medium \
-  python3 <skill-dir>/scripts/pr_review.py --check-agent codex
+  node <skill-dir>/scripts/pr_review.mts --check-agent codex
 ```
 
 Repeat with `claude` and `copilot` and their `PR_REVIEW_<CLI>_MODEL` and `PR_REVIEW_<CLI>_EFFORT` variables.
@@ -519,7 +523,7 @@ Repeat with `claude` and `copilot` and their `PR_REVIEW_<CLI>_MODEL` and `PR_REV
 
    ```sh
    PR_REVIEW_CODEX_MODEL=gpt-6.1-sol PR_REVIEW_CODEX_EFFORT=medium \
-     python3 <skill-dir>/scripts/pr_review.py <PR> --agent codex --workdir /tmp/trial/codex
+     node <skill-dir>/scripts/pr_review.mts <PR> --agent codex --workdir /tmp/trial/codex
    ```
 
 3. **Optionally, start the skill from each CLI in headless mode** (see [Headless and sandboxed hosts](#headless-and-sandboxed-hosts)). This checks that the CLI triggers the skill, runs it in the background, polls, presents the report as SKILL.md says, and posts nothing.
@@ -534,7 +538,7 @@ Results differ between CLIs. One PR is a smoke test, not an accuracy measurement
 ### Accuracy benchmark
 
 ```sh
-python3 <skill-dir>/scripts/benchmark.py /path/adjudications.json
+node <skill-dir>/scripts/benchmark.mts /path/adjudications.json
 ```
 
 See [benchmark format](examples/benchmark.example.json) for human-labeled historical comparisons. Measure these on 10–20 known PRs, changing one variable at a time:
@@ -554,7 +558,7 @@ The pipeline executes no repository tests, builds or infrastructure. Test effect
 
 ### Stage models and effort
 
-Another pipeline or script can run this one with `--review-model MODEL`, `--judge-model MODEL` and `--effort LEVEL`. Explicit stage model settings override `PR_REVIEW_<CLI>_MODEL`; explicit effort overrides per-CLI effort. Rebuttals use the review model. Results include stage settings and base/head tree identities for comparing independently captured snapshots. `models.py` resolves family names from supplied catalogs (or Codex's local cache); it refuses unavailable families rather than substituting them.
+Another pipeline or script can run this one with `--review-model MODEL`, `--judge-model MODEL` and `--effort LEVEL`. Explicit stage model settings override `PR_REVIEW_<CLI>_MODEL`; explicit effort overrides per-CLI effort. Rebuttals use the review model. Results include stage settings and base/head tree identities for comparing independently captured snapshots. `models.mts` resolves family names from supplied catalogs (or Codex's local cache); it refuses unavailable families rather than substituting them.
 
 ### Calibrating repository review rules
 

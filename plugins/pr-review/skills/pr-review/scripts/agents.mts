@@ -20,7 +20,7 @@ type Review = { label: string; skill?: string; arguments?: string; run?: string[
 type Fields = {
   extends?: string; command: string; run: string[]; permissions?: string[]; windows_permissions?: string[]; stage_permissions?: string[];
   model?: string[]; effort?: string[]; default_model?: string; default_effort?: string; answer?: 'stdout' | 'file';
-  git?: 'python' | 'script'; linux_sandbox?: 'claude'; keep_github_token?: boolean; env?: Record<string, string>; code_review?: Review };
+  git?: 'script'; linux_sandbox?: 'claude'; keep_github_token?: boolean; env?: Record<string, string>; code_review?: Review };
 export type Agent = Fields & { name: string; unchecked: boolean };
 export type Mode = 'prompt' | 'skill' | 'review';
 
@@ -29,7 +29,7 @@ const FIELDS: Record<string, Kind> = { run: 'list', permissions: 'list', windows
   effort: 'list', extends: 'str', command: 'str', default_model: 'str', default_effort: 'str', answer: 'str', git: 'str',
   linux_sandbox: 'str', keep_github_token: 'bool', env: 'dict', code_review: 'dict' };
 const REVIEW_FIELDS: Record<string, Kind> = { label: 'str', skill: 'str', arguments: 'str', run: 'list', permissions: 'list', default: 'bool' };
-const CHOICES: Record<string, string[]> = { answer: ['stdout', 'file'], git: ['python', 'script'], linux_sandbox: ['claude'] };
+const CHOICES: Record<string, string[]> = { answer: ['stdout', 'file'], git: ['script'], linux_sandbox: ['claude'] };
 /** Fields that a user's own agent may change in a bundled one without changing what the agent is allowed to do. */
 const HARMLESS = ['extends', 'default_model', 'default_effort'];
 const GITHUB_TOKENS = ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'];

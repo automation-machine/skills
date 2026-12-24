@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import * as discovery from '../scripts/discovery.mts';
 import { compare, length, lines, sorted, strip } from '../scripts/text.mts';
-import { commit, git } from './parity/fixture.mts';
+import { commit, git } from './repository.mts';
 import { temporary } from './temporary.mts';
 
 /** A snapshot as the pipeline makes it: links are text files. */

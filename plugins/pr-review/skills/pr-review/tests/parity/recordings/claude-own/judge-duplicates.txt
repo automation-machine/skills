@@ -1,9 +1,0 @@
-None of the six findings can be resolved by another's fix, so I found no duplicates. I judged this from the findings' text, which was clear enough that I didn't need to open the code.
-
-The closest pair is D2 and D4, since both concern collapsing by group. D2 is a textual duplicate reappearing after its match is absorbed. D4 is a low-impact finding absorbing a higher-impact one. Each needs its own change.
-
-```json
-{
-  "groups": []
-}
-```

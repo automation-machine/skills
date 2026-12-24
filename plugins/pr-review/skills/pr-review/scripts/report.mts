@@ -158,7 +158,7 @@ export function renderReport(title: string, head: string, groups: Groups, incomp
 /** Identifies the version of the skill: everything that decides what a review does. */
 export function skillDigest(): string {
   const files = sorted(fs.readdirSync(agents.SKILL_DIR, { recursive: true, encoding: 'utf8' }).map(posix)
-    .filter(p => /\.(?:md|py|mts|json)$/.test(p) && !/(?:^|\/)(?:tests|__pycache__)\//.test(p)));
+    .filter(p => /\.(?:md|mts|json)$/.test(p) && !/(?:^|\/)tests\//.test(p)));
   const digest = createHash('sha256');
   for (const file of files) digest.update(file + '\0').update(fs.readFileSync(path.join(agents.SKILL_DIR, file)));
   return digest.digest('hex');

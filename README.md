@@ -8,7 +8,7 @@ Agent skills from Automation Machine, in the [Agent Skills](https://agentskills.
 
 ## Requirements for pr-review
 
-- Git and Python 3
+- Git and [Node.js](https://nodejs.org) 24.12 or newer
 - At least one of Claude Code, Codex CLI or GitHub Copilot CLI
 - The [GitHub CLI](https://cli.github.com) (`gh`), only to review or post on a pull request
 - On Windows, [Git for Windows](https://git-scm.com/downloads/win), for its Bash
