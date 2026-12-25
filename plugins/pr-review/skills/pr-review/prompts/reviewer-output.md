@@ -16,4 +16,4 @@ The pipeline checks the JSON block against these rules and rejects an answer tha
 
 **Sources.** The documents you relied on, one exact repository path per entry. Files of the pipeline (`meta/`, `context.md`, `protocol.md`, `reference/`) are not sources.
 
-**Missing context.** Documents that govern this change and that you needed but could not find, also not in `sources/`: name each one and what it would settle. Approvals, discussions and runtime state do not belong here. Judge the change on what you have. Only when a gap could hide a high or critical problem, also report a `question` with that impact, the concrete risk and what would settle it, because that holds the approval.
+**Missing context.** Documents that govern this change and that you needed but could not find, also not in `sources/`: name each one and what it would settle. Approvals, discussions and runtime state do not belong here. Judge the change on what you have. Only when a gap could hide a high or critical problem, also report a `question` with that impact, the concrete risk and what would settle it: when it is confirmed and the available information does not settle it, it holds the approval.

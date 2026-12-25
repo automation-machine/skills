@@ -119,8 +119,8 @@ function answer(file: string): number {
     // By default the first question is settled with a change, the second as it is, and the rest go to the author.
     // "skip" leaves a question out of the answer.
     const kinds = (setting('SETTLE') ?? 'change,no-change').split(',');
-    return reply({ settlements: items().filter((_, i) => kinds[i] !== 'skip').map((item, i) => {
-      const kind = kinds[i] ?? 'ask', settled = kind !== 'ask';
+    return reply({ settlements: items().map((item, i) => ({ item, kind: kinds[i] ?? 'ask' })).filter(({ kind }) => kind !== 'skip').map(({ item, kind }) => {
+      const settled = kind !== 'ask';
       return { id: item.id, outcome: settled ? 'settled' : 'ask-author', option: settled ? 1 : null,
         answer: settled ? 'Mock: decision 007 already answers it.' : null, evidence: settled ? 'Mock: docs/decisions/007.md, section Decision.' : null,
         change_needed: settled ? kind === 'change' : null, resolution: kind === 'change' ? 'Mock: follow decision 007.' : null,

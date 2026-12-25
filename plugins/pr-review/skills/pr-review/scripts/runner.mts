@@ -134,9 +134,9 @@ export class Runner {
       }
       // Parallel stages should not all return at once.
       const delay = Math.round(waiting.delays[Math.min(attempt, waiting.delays.length - 1)]! * (1 + Math.random() / 4));
-      if (delay >= this.timeLeft()) { // the wait alone would pass the limit
-        this.outOfTime = true;
-        this.status(`${stage}: FAILED (${failure.reason}; not tried again: ${used} before the wait of ${delay}s ends)`);
+      if (delay >= this.timeLeft()) { // the stage failed for its own reason; the limit only rules out another attempt
+        const limit = `the review's time limit of ${this.maxTime}s`;
+        this.status(`${stage}: FAILED (${failure.reason}; not tried again: the wait of ${delay}s would pass ${limit})`);
         return false;
       }
       this.status(`${stage}: temporary failure (${failure.reason}); retry ${attempt + 1} of ${this.retries} in ${delay}s`);
@@ -148,15 +148,15 @@ export class Runner {
   /** One run of an agent: null, or why it failed and whether that looks temporary. */
   async #attempt(stage: string, mode: agents.Mode, agent: string, cwd: string, argument: string,
     out: string): Promise<{ reason: string; temporary: boolean; limited?: boolean } | null> {
-    const timeout = Math.max(1, Math.min(this.timeout, Math.ceil(this.timeLeft())));
+    // Whether the review's time limit, and not --timeout, sets how long the agent gets.
+    const left = this.timeLeft(), capped = left <= this.timeout, timeout = Math.max(1, Math.min(this.timeout, Math.ceil(left)));
     try {
       const { code, stderr } = await agents.call(agent, mode, this.ws.dir, argument, out, timeout, stage, cwd);
       if (code === 0) return null;
       return { reason: `exit ${code}: ${failureReason(stderr, out)}`, temporary: isTemporary(finalErrors(stderr, out).join('\n')) };
     } catch (error) {
-      // Stopped by the review's time limit when that, and not --timeout, set how long the agent got.
       return { reason: error instanceof agents.AgentError ? error.message : outside(error), temporary: false,
-        limited: error instanceof Timeout && timeout < this.timeout };
+        limited: error instanceof Timeout && capped };
     }
   }
 

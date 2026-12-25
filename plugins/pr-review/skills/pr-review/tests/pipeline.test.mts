@@ -103,6 +103,11 @@ test('open questions are settled before they reach the author', async t => {
   assert.equal(asked.final.approvable, false);
   assert.match(asked.report, /^\*\*Can be approved: no\. Fix the blockers and answer the 1 open question first\.\*\*$/m);
   assert.match(asked.report, /Not settled by the available information: Mock: which transport is deployed/);
+  // Without a confirmed question, no agent is started for it.
+  assert.ok(!(await review(['--only', 'code'], { mock: { CONFIRM_ALL: '1' } })).has('inputs/judge-settle.json'));
+  // Leaving one question out of the answer does not move the other answers.
+  const partial = (await review(['--only', 'intent'], { expected: 2, mock: { CONFIRM_ALL: '1', I2_TYPE: 'question', SETTLE: 'skip,no-change' } })).json('final.json');
+  assert.deepEqual([partial.finding_counts['decision-needed'], partial.finding_counts.settled, partial.stages['judge-settle']], [1, 1, 'failed']);
   // The question is given blinded, with the judge's reason; a failed stage leaves it with the author.
   const given = new Set(asked.work.json('inputs/judge-settle.json').findings.flatMap(Object.keys));
   assert.deepEqual([given.has('judge_reason'), given.has('decision'), given.has('stage'), given.has('agent')], [true, true, false, false]);

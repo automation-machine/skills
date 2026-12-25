@@ -82,13 +82,35 @@ test("no stage starts after the review's time limit, and one that runs is stoppe
   assert.match(slow.events.at(-1)!, /judge: FAILED \(not started: the review's time limit of 2s is used up\)/);
   assert.equal(slow.outOfTime, true);
   assert.equal(new Runner(ws, 30).timeLeft(), Infinity);
+  // Also when the limit leaves exactly as long as --timeout would give.
+  const equal = new Runner(ws, 2, 0, 2);
+  assert.equal(await equal.runAgent('code', 'prompt', 'fake', tmp, 'p.md', out), false);
+  assert.match(equal.events.at(-1)!, /stopped: the review's time limit of 2s is used up/);
+  assert.equal(equal.outOfTime, true);
+});
+
+test('a failure in the last second before the limit keeps its own reason', async t => {
+  const tmp = temporary(t), ws = new Workspace(), out = path.join(tmp, 'out.txt');
+  ws.dir = tmp;
+  // The agent fails at a set moment, 0.7 seconds before the limit.
+  write(path.join(tmp, 'until.txt'), String(Date.now() + 2500));
+  fakeAgent(tmp, `import fs from 'node:fs';
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(0, Number(fs.readFileSync('until.txt', 'utf8')) - Date.now()));
+process.stdout.write('Failed to authenticate. API Error: 401 Invalid bearer token');
+process.exitCode = 1;`);
+  const runner = new Runner(ws, 30, 2, 3.2);
+  assert.equal(await runner.runAgent('code', 'prompt', 'fake', tmp, 'p.md', out), false);
+  assert.ok(runner.timeLeft() < 1, String(runner.timeLeft()));
+  assert.match(runner.events.at(-1)!, /code: FAILED \(exit 1: .*401 Invalid bearer token/);
+  assert.equal(runner.outOfTime, false);
 });
 
 test("a retry is not waited for when the wait would pass the review's time limit", async t => {
   const { runner, start, left, waits } = failing(t, Array(2).fill('API Error: 529 Overloaded'), { maxTime: 25 });
   assert.equal(await start(), false);
-  assert.deepEqual([left(), waits, runner.outOfTime], [1, [], true]);
-  assert.match(runner.events.at(-1)!, /code: FAILED \(exit 1: .*529 Overloaded.*; not tried again: the review's time limit of 25s is used up before the wait of \d+s ends\)/);
+  // The stage failed for its own reason, so the report does not say that the limit stopped it.
+  assert.deepEqual([left(), waits, runner.outOfTime], [1, [], false]);
+  assert.match(runner.events.at(-1)!, /code: FAILED \(exit 1: .*529 Overloaded.*; not tried again: the wait of \d+s would pass the review's time limit of 25s\)/);
   // With time for the wait, it is tried again; and a failure of another kind keeps its own reason.
   assert.equal(await failing(t, ['API Error: 529 Overloaded'], { maxTime: 600 }).start(), true);
   const other = failing(t, ['Failed to authenticate. API Error: 401 Invalid bearer token'], { maxTime: 25 });

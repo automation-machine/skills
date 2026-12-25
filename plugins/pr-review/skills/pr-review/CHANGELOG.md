@@ -2,6 +2,12 @@
 
 What each version changes for those who use the skill. The first number goes up when something you have set up may stop working.
 
+## 2.2.2 (2026-12-25)
+
+- When a retry is not waited for because its wait would pass `--max-time`, the report no longer says that the limit stopped the stage; `status.txt` gives the stage's own failure.
+- A stage that the review's time limit stops is reported as such also when the limit left it exactly as long as `--timeout`.
+- Reviewers are no longer told that a serious question always holds the approval: a confirmed one does when the available information does not settle it.
+
 ## 2.2.1 (2026-12-25)
 
 - An agent call gets 900 seconds and all calls together 1800, instead of 300 and 600. A review with DeepSeek at high effort could not finish within the earlier limits.
