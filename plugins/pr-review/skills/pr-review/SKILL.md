@@ -1,7 +1,7 @@
 ---
 name: pr-review
 metadata:
-  version: "2.1.0"
+  version: "2.1.1"
   category: Coding
 compatibility: Requires Node.js 24.12+, git, and a signed-in agent CLI (an up-to-date Claude Code, Codex CLI, GitHub Copilot CLI or OpenCode 2). Pull requests also need gh. Claude Code on Linux and WSL also needs bubblewrap and socat; on Windows it needs Git for Windows. Needs network access.
 description: Intent-aware review of a pull request or of local changes, with independent reviewers and a blinded judge, each in a fresh agent process. Checks intent, architecture, evidence and documentation alongside correctness, security and maintainability. Use when the user explicitly asks for /pr-review or $pr-review. With a PR number or URL it reviews that PR; without one it reviews the local working tree, including uncommitted changes, against the default branch.
@@ -58,6 +58,7 @@ Present `report.md` once, as it is: the recommendation, the counts, and then wha
 - Keep an incomplete status, unverified serious concerns and limitations visible.
 - Present each decision with its question, why it matters, the numbered options with pros and cons, and the recommendation. Leave out the folded detail unless the user asks.
 - Point out sources that "Review context" marks as more restricted than the reviewed repository, or of unknown visibility, before a report is posted.
+- Findings can be wrong, also those the judge has confirmed, whichever agent made them. Say so, and check each one against the code before you fix it or call it a defect.
 - Give the local paths of `report.md` and `final.json`, which has everything else, such as rejected findings.
 
 ## Post it only after approval

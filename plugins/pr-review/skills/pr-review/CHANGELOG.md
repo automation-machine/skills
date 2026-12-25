@@ -2,6 +2,10 @@
 
 What each version changes for those who use the skill. The first number goes up when something you have set up may stop working.
 
+## 2.1.1 (2026-12-25)
+
+- The skill tells your agent that findings can be wrong, also confirmed ones, and to check each one against the code before fixing it.
+
 ## 2.1.0 (2026-12-25)
 
 - OpenCode 2 works without setup: `--agent opencode`. Name a model with `PR_REVIEW_OPENCODE_MODEL`, for example `openrouter/z-ai/glm-5.3#high`; otherwise OpenCode uses its own default. If you had an agent file of your own named `opencode.json`, it still takes precedence.
