@@ -2,7 +2,7 @@
 
 Intent-aware, static review of pull requests and local changes. Works with Claude Code, Codex CLI, GitHub Copilot CLI, OpenCode 2 and [agents you add](#add-an-agent).
 
-An intent reviewer and a code reviewer run independently in fresh processes. A blinded judge checks findings, with at most one rebuttal round. A deterministic rule derives dispositions from model judgments; reports remain advisory.
+An intent reviewer and a code reviewer run independently in fresh processes. A blinded judge checks findings, with at most one rebuttal round, and open questions are settled from the available information before any goes to the author. A deterministic rule derives dispositions from model judgments; reports remain advisory.
 
 ## What code review checks
 
@@ -38,9 +38,11 @@ The judge independently challenges individual findings against repository eviden
 ```mermaid
 flowchart TD
     P["Prepare snapshots: base/ · before/ · head/<br/>diff, discovered docs and specs, --context-source"] --> I["Intent reviewer<br/>is this the right change?"]
-    I --> G{"Any introduced, high or critical<br/>scope or broken-premise finding?"}
+    I --> G{"Any introduced, high or critical<br/>scope, broken-premise or violation finding?"}
+    I -->|"stage failed"| X
     G -->|yes| JG["Judge those findings first"]
     JG -->|"confirmed, and still introduced,<br/>high or critical"| X["Stop: resolve intent first<br/>code review and --external skipped,<br/>report incomplete"]
+    JG -->|"no verdict: judge stage failed"| X
     G -->|no| K((" "))
     JG -->|otherwise| K
     K --> C["Code reviewer<br/>correctness, security, maintainability<br/>a large change: one reviewer per part, up to --max-parts<br/>by the agent's own reviewer where it has one"]
@@ -50,14 +52,14 @@ flowchart TD
     J1 -->|"uncertain, with --rounds 2 (default)"| R["Rebuttal by the finding's reviewer<br/>add evidence or withdraw"]
     JG -.->|"uncertain, with --rounds 2"| R
     R -->|new evidence| J2["Judge, round 2"]
-    J1 -->|"confirmed or refuted; uncertain with --rounds 1;<br/>no verdict: unverified, not rebutted"| S["Compare the findings of different reviewers:<br/>which are one problem in different words?"] --> Y["Synthesis, in code<br/>dispositions · dedupe · coverage check<br/>a failed stage or missing cited source:<br/>report incomplete"]
-    R -->|"withdrawn, or no answer"| S
-    J2 --> S
-    X --> S
+    J1 -->|"confirmed or refuted; uncertain with --rounds 1;<br/>no verdict: unverified, not rebutted"| Q["Settle open questions: a fresh agent looks for<br/>the answer in the available information"] --> S["Compare the findings of different reviewers:<br/>which are one problem in different words?"] --> Y["Synthesis, in code<br/>dispositions · dedupe · coverage check<br/>a failed stage or missing cited source:<br/>report incomplete"]
+    R -->|"withdrawn, or no answer"| Q
+    J2 --> Q
+    X --> Q
     Y --> O["report.md and final.json<br/>complete, or incomplete with reasons"]
 ```
 
-Every box is a separate agent process with a fresh context, except Prepare and Synthesis, which run in code. The comparison runs only when findings from different reviewers are left that could be the same. Every answer is validated, with at most one format-only repair. By default, a confirmed, introduced, high or critical `scope` or `broken-premise` finding stops the pipeline before code review and leaves the report incomplete. A decision violation alone does not stop it: the decision may need amendment while code defects still matter. `--parallel` starts both reviewers at once instead: faster, but the code review is always paid for. A merged PR is reviewed against its base as it was at the merge.
+Every box is a separate agent process with a fresh context, except Prepare and Synthesis, which run in code. The settle stage runs only when confirmed questions or decisions are left, and the comparison only when findings from different reviewers are left that could be the same. Every answer is validated, with at most one format-only repair. By default, the code review runs only when the intent review went well. A confirmed, introduced, high or critical `scope`, `broken-premise` or `violation` finding stops the pipeline before code review and leaves the report incomplete. So does an intent review that fails, or a judge that fails on a finding that could stop the review, each after its [retries](#review-engines-and-controls): run the review again once the cause is fixed, and only the failed stage was paid for. A finding the judge refutes or leaves uncertain does not stop it. Stopping on a violation means code defects surface only in the next review, after the author has fixed the code or amended the decision. `--parallel` starts both reviewers at once instead: faster, but the code review is always paid for. A merged PR is reviewed against its base as it was at the merge.
 
 ```mermaid
 flowchart LR
@@ -65,7 +67,10 @@ flowchart LR
     St -->|refuted or withdrawn| K["Kept in final.json<br/>for evaluation"]
     St -->|uncertain| UV["Noted as unverified<br/>high or critical holds approval"]
     St -->|confirmed| D{"needs_decision, or<br/>broken-premise, doc-conflict, question?"}
-    D -->|yes| H["Needs a human decision"]
+    D -->|yes| Se{"Settled from the<br/>available information?"}
+    Se -->|not settled| H["Question for the author<br/>holds approval"]
+    Se -->|no change needed| SN["Settled<br/>shown as a remark"]
+    Se -->|change needed| Or
     D -->|no| Or{"Origin"}
     Or -->|pre-existing| N["Noted"]
     Or -->|introduced| Im{"Impact"}
@@ -94,10 +99,13 @@ flowchart TD
     RP -->|valid| J
     V -->|yes| J["Judge tries to answer it<br/>from the workspace"]
     J -->|workspace answers it| RF["Refuted, with the answer and its location<br/>kept in final.json only"]
-    J -->|"stays open, or a human choice"| CF["Confirmed: needs a human decision<br/>Approval pending"]
+    J -->|"stays open, or a human choice"| SE["Settle stage: a fresh agent looks for the answer<br/>in the available information"]
+    SE -->|"settled: the change must follow the answer"| FX["Ordinary finding with the answer<br/>blocking, should fix or optional by impact"]
+    SE -->|"settled: the change is right as it is"| OK["Settled question<br/>a remark, approval not held"]
+    SE -->|"information missing, a choice only the people<br/>responsible can make, or the stage failed"| CF["Question for the author<br/>Can be approved: no"]
     J -->|"no verdict: judge stage failed"| UN
     J -->|uncertain| RB["Rebuttal, then judge round 2"]
-    RB -->|confirmed| CF
+    RB -->|confirmed| SE
     RB -->|refuted or withdrawn| RF
     RB -->|"still uncertain, or no answer"| UN["Noted as unverified<br/>high or critical holds approval:<br/>verify the serious concern"]
     CF --> R["report.md: Decide: question?<br/>numbered options with pros and cons<br/>Recommendation: reason<br/>evidence folded under Why this needs a decision"]
@@ -184,24 +192,29 @@ The revision resolves to a commit and is copied under `sources/`; `final.json` r
 
 `report.md` is the single author-facing summary: approval recommendation, counts after verification and deduplication, actionable findings and material limitations. Each finding gives its location, problem, concrete consequence or source clause, and suggested fix or decision. There is no word limit or separate detailed Markdown report. Coverage tables, AC assessments, stage summaries, routine static-review exclusions, model settings and rejected findings remain in `final.json` for investigation and evaluation. The report states once that tests were not run. Under "Limitations" it lists incomplete reasons and the gaps reviewers judged around; under "Review context" it lists notes such as a draft PR or the automatically added repositories. A decision is written so that someone who has not read the code can make it: the header is the question to answer ("Decide: Should … ?"), followed by the location and kind (`question`, `doc conflict`, `broken premise` or the original type), one sentence on why it matters, two or three numbered options with their pros and cons, and the reviewer's recommendation with its reason (or why the evidence favors none). The supporting evidence is folded under "Why this needs a decision". Reviewers must supply this as the finding's `decision` field (`question`, `options`, `recommended`, `reason`); an answer without it gets the usual format-repair pass, which completes the decision from the answer's own reasoning and never drops a question. A question converted from another review is kept as it is, with "Not stated in the external review." for trade-offs it does not give. Reviewers first try to answer a question from the review workspace and ask only about facts it cannot settle or choices only a human can make; the judge refutes a question the workspace answers.
 
-Like a human reviewer, a reviewer judges the change on the evidence available. Unavailable governing context (`missing_context`) and checks the reviewer could not establish (`not-checked` coverage) are limitations, not incompleteness: most gaps leave the conclusions intact. When a gap could hide a high or critical problem, the reviewer reports a `question` finding with that impact, and the judge verifies it like any other finding. A confirmed one needs a decision; an unverified one is a serious concern. Either holds approval, so only material gaps do. An approval reached with limitations says so in the headline ("Limitations apply; see below."), so the gaps cannot be missed.
+Like a human reviewer, a reviewer judges the change on the evidence available. Unavailable governing context (`missing_context`) and checks the reviewer could not establish (`not-checked` coverage) are limitations, not incompleteness: most gaps leave the conclusions intact. When a gap could hide a high or critical problem, the reviewer reports a `question` finding with that impact, and the judge verifies it like any other finding. A confirmed one goes to the settle stage and, when it stays open, to the author; an unverified one is a serious concern. Either holds approval, so only material gaps do. An approval reached with limitations says so in the headline ("Limitations apply; see below."), so the gaps cannot be missed.
 
 Each reviewer also accounts for every changed file, except the [generated files that are left out](#large-changes): read, or not read with a reason. A file left unread with a reason is a limitation. A file the reviewer does not mention makes the review incomplete, so a skipped file cannot pass as reviewed. Codex's built-in reviewer (`--code-review builtin`) does not state which files it read; that is a limitation. The report states how many files each reviewer read, and `final.json` lists them under `file_coverage`. This is the reviewer's own account: it exposes files that were passed over, but does not prove how carefully the others were read.
 
 Before version 1.3, every missing source and `not-checked` check made the review incomplete. Since version 1.3 the review stays complete and the gap is reported, because in practice almost every run was incomplete and could never recommend approval, even when the gap was immaterial.
 
-| Result | Recommendation |
-|---|---|
-| Confirmed blockers (with or without decisions) | Changes requested; decisions are named too |
-| Human decision required | Approval pending |
-| Incomplete review or unverified high/critical concern | Approval pending; confirmed blockers still require changes |
-| Only one review lens selected (`--only`) | Approval pending for the whole PR; completion applies to the selected lens |
-| Medium-impact issues, possibly with nits | Can be approved with nonblocking issues |
-| Only low-impact nits | Can be approved: only optional nits |
-| No blocking issues | Can be approved |
-| Any approval above, with limitations | The approval, followed by "Limitations apply; see below." |
+The headline answers one question, "Can be approved: yes" or "Can be approved: no", followed by a remark. `final.json` has the same headline as `approval_recommendation` and the answer alone as `approvable`.
 
-An incomplete review (failed stages, changed files not accounted for, a changed PR head, nonexistent cited sources or a missing store) prefixes its headline with "Review incomplete.", in `report.md` and in `final.json` alike.
+| Result | Headline |
+|---|---|
+| Confirmed blockers | Can be approved: no. Fix the blockers first. (Open questions are named too.) |
+| Questions the available information does not settle | Can be approved: no. The author must answer them first. |
+| Incomplete review | Can be approved: no. The review is incomplete. |
+| Unverified high or critical concern | Can be approved: no. Verify the serious unverified concerns first. |
+| Only one review lens selected (`--only`) | Can be approved: no. Only that review was run. |
+| Medium-impact issues, possibly with nits | Can be approved: yes. Nonblocking issues remain. |
+| Only low-impact nits | Can be approved: yes. Only optional nits remain. |
+| No blocking issues | Can be approved: yes. No blocking issues found. |
+| Any yes above, with limitations | The same, followed by "Limitations apply; see below." |
+
+A confirmed question or decision does not go straight to the author. The settle stage, one fresh agent with the judge's model, first looks for the answer in the available information: accepted decisions and specifications, repository rules, the description, the code and its history. The reviewer's recommendation counts only when that evidence supports it. A settled question that requires a change becomes an ordinary finding with the answer and its evidence, and blocks or not by its impact. One that needs no change is listed as settled and does not hold approval. Only a question that the available information cannot answer, or a choice that belongs to the people responsible, is passed to the author with the missing information named, and then the answer is no. A failed settle stage leaves its questions with the author and the review incomplete.
+
+An incomplete review (failed stages, changed files not accounted for, a changed PR head, nonexistent cited sources or a missing store) says "The review is incomplete." in its headline, in `report.md` and in `final.json` alike.
 
 The existing disposition rule is unchanged: confirmed introduced high/critical findings block; medium-impact findings are "should fix" and remain distinct from optional nits. Pre-existing and uncertain findings are labelled notes. Counts exclude refuted/withdrawn findings and collapse duplicates into the one that weighs most in the report (a confirmed finding is never collapsed into an unverified note, and an unverified high or critical concern stays unless a blocker covers it); they include all nits even when only the first five are displayed, with the omission stated. The recommendation is advisory, not a submitted GitHub verdict, and does not certify tests or other repository merge requirements.
 
@@ -246,9 +259,9 @@ A stage that exceeds `--timeout` is stopped together with the processes it start
 
 An agent call that fails temporarily (a rate limit, an overloaded service, a network error) is tried again after about 30 seconds and then after about 2 minutes. `--retries` sets the number of new attempts (default 2; 0 turns them off). `status.txt` shows each one, and `final.json` counts them under `retries`. These failures are not repeated, because waiting briefly does not help: a rejected sign-in, a used-up subscription or API quota, a prompt that is too long, a stage that exceeds `--timeout`, and any failure whose cause is not recognized.
 
-Use `--intent-agent`, `--code-agent`, `--judge-agent`, `--only`, `--parallel`, `--external`, `--rounds`, `--judge-batch`, `--retries`, `--max-parts`, `--include-generated` and `--timeout` to select stages and bounds. A different judge model is an experiment to measure, not a guarantee of independence.
+Use `--intent-agent`, `--code-agent`, `--judge-agent`, `--only`, `--parallel`, `--external`, `--rounds`, `--judge-batch`, `--retries`, `--max-parts`, `--include-generated`, `--timeout` and `--max-time` to select stages and bounds. `--timeout` (300 seconds) limits one agent call. `--max-time` (600 seconds, `0` for none) limits all agent calls together, with their retries and waits, not counting preparation. When the review's time is used up, running stages are stopped and the rest are not started: the report is incomplete, names the limit, and shows findings that were not judged as unverified. The limit is a safety net for runs that hang, not a target: raise both for slow models, high effort or large changes. A different judge model is an experiment to measure, not a guarantee of independence.
 
-Environment defaults: `PR_REVIEW_AGENT`, `PR_REVIEW_CODE_REVIEW`, `PR_REVIEW_TIMEOUT`, `PR_REVIEW_RETRIES`, `PR_REVIEW_JUDGE_BATCH`, `PR_REVIEW_WORKDIR`. Model overrides: `PR_REVIEW_CLAUDE_MODEL`, `PR_REVIEW_CODEX_MODEL`, `PR_REVIEW_COPILOT_MODEL`, `PR_REVIEW_OPENCODE_MODEL`. Effort overrides: `PR_REVIEW_CLAUDE_EFFORT`, `PR_REVIEW_CODEX_EFFORT`, `PR_REVIEW_COPILOT_EFFORT` (a lowercase level the CLI accepts, such as `medium`; passed as `--effort`, `model_reasoning_effort` and `--reasoning-effort`). Codex stages ignore user config, so set its model and effort here rather than in `~/.codex/config.toml`. OpenCode uses its own default model unless you name one as `provider/model#variant`, for example `openrouter/z-ai/glm-5.3#high`; the variant is the effort, so `--effort` has no effect there and the report says so. `final.json` records each CLI's model and effort. `PR_REVIEW_<CLI>_ARGS` replaces that CLI's permission arguments entirely but keeps the model and effort overrides; use only for a deliberately controlled adapter configuration. `--code-review auto` then uses the pipeline's prompt, because the agent's own reviewer may need permissions that yours leave out. Arguments may contain sensitive settings and are not recorded.
+Environment defaults: `PR_REVIEW_AGENT`, `PR_REVIEW_CODE_REVIEW`, `PR_REVIEW_TIMEOUT`, `PR_REVIEW_MAX_TIME`, `PR_REVIEW_RETRIES`, `PR_REVIEW_JUDGE_BATCH`, `PR_REVIEW_WORKDIR`. Model overrides: `PR_REVIEW_CLAUDE_MODEL`, `PR_REVIEW_CODEX_MODEL`, `PR_REVIEW_COPILOT_MODEL`, `PR_REVIEW_OPENCODE_MODEL`. Effort overrides: `PR_REVIEW_CLAUDE_EFFORT`, `PR_REVIEW_CODEX_EFFORT`, `PR_REVIEW_COPILOT_EFFORT` (a lowercase level the CLI accepts, such as `medium`; passed as `--effort`, `model_reasoning_effort` and `--reasoning-effort`). Codex stages ignore user config, so set its model and effort here rather than in `~/.codex/config.toml`. OpenCode uses its own default model unless you name one as `provider/model#variant`, for example `openrouter/z-ai/glm-5.3#high`; the variant is the effort, so `--effort` has no effect there and the report says so. `final.json` records each CLI's model and effort. `PR_REVIEW_<CLI>_ARGS` replaces that CLI's permission arguments entirely but keeps the model and effort overrides; use only for a deliberately controlled adapter configuration. `--code-review auto` then uses the pipeline's prompt, because the agent's own reviewer may need permissions that yours leave out. Arguments may contain sensitive settings and are not recorded.
 
 How strictly an agent is kept to reading depends on its CLI:
 

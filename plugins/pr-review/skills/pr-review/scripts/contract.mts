@@ -10,12 +10,12 @@ export const VERDICTS = ['confirmed', 'refuted', 'uncertain'];
 /** Types that ask a human to choose; with needs_decision, these findings must state the decision itself. */
 export const DECISION_TYPES = ['broken-premise', 'doc-conflict', 'question'];
 /** What the pipeline adds to a finding to decide what may be collapsed; an agent's answer cannot set it. */
-export const PIPELINE_FIELDS = ['part', 'same_problem', 'same_problem_reason', 'also_reported_as', 'also_reported_by'];
+export const PIPELINE_FIELDS = ['part', 'same_problem', 'same_problem_reason', 'also_reported_as', 'also_reported_by', 'settled', 'settlement'];
 const COVERAGE = ['pass', 'finding', 'not-applicable', 'not-checked'];
 const UNSPECIFIC_PATH = /[*{}]|\.\.\.|, |; /;
 
 /** The array that a stage's answer holds. */
-export type Key = 'findings' | 'verdicts' | 'responses' | 'groups';
+export type Key = 'findings' | 'verdicts' | 'responses' | 'groups' | 'settlements';
 
 export const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
 /** A text that says something. */
@@ -106,6 +106,23 @@ export function validationErrors(data: Json | null, key: Key, stage: string): st
     const grouped = items.flatMap(g => Array.isArray(g.findings) ? g.findings.map(String) : []);
     errors.push(...[...new Set(grouped)].filter(id => grouped.indexOf(id) !== grouped.lastIndexOf(id))
       .map(id => `finding ${id} is listed more than once`));
+  }
+  if (key === 'settlements') {
+    for (const s of items) {
+      const label = `settlement ${s.id || '?'}`;
+      if (s.outcome === 'settled') {
+        if (!allText(s, 'answer', 'evidence') || typeof s.change_needed !== 'boolean') {
+          errors.push(`${label}: settled needs answer, evidence and change_needed (true or false)`);
+        } else if (s.change_needed && !isText(s.resolution)) {
+          errors.push(`${label}: change_needed true needs a resolution`);
+        }
+        if (s.option !== null && s.option !== undefined && !Number.isInteger(s.option)) errors.push(`${label}: option must be a 1-based number or null`);
+      } else if (s.outcome === 'ask-author') {
+        if (!isText(s.missing)) errors.push(`${label}: ask-author needs missing (the information that would settle it)`);
+      } else {
+        errors.push(`${label}: outcome must be settled or ask-author`);
+      }
+    }
   }
   if (key === 'responses') {
     errors.push(...items.filter(r => r.action !== 'add-evidence' && r.action !== 'withdraw')

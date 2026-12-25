@@ -114,6 +114,17 @@ function answer(file: string): number {
     return verdicts(i => cycle[i % cycle.length]!, verdict => `Mock ${verdict}.`);
   }
   if (stage.startsWith('judge-r2')) return verdicts(() => 'confirmed', () => 'Mock: new evidence holds.');
+  if (stage === 'judge-settle') {
+    // By default the first question is settled with a change, the second as it is, and the rest go to the author.
+    const kinds = (setting('SETTLE') ?? 'change,no-change').split(',');
+    return reply({ settlements: items().map((item, i) => {
+      const kind = kinds[i] ?? 'ask', settled = kind !== 'ask';
+      return { id: item.id, outcome: settled ? 'settled' : 'ask-author', option: settled ? 1 : null,
+        answer: settled ? 'Mock: decision 007 already answers it.' : null, evidence: settled ? 'Mock: docs/decisions/007.md, section Decision.' : null,
+        change_needed: settled ? kind === 'change' : null, resolution: kind === 'change' ? 'Mock: follow decision 007.' : null,
+        missing: settled ? null : 'Mock: which transport is deployed; the owning team knows.' };
+    }) });
+  }
   if (stage === 'judge-duplicates') {
     const same = (setting('SAME') ?? '').split('|').filter(Boolean);
     const findings = items().filter(item => same.some(text => item.claim.includes(text))).map(item => item.id);

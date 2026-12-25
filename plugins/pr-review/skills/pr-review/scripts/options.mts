@@ -26,13 +26,16 @@ export const flags = (env: NodeJS.ProcessEnv = process.env): Flag[] => [
   { name: 'only', value: 'REVIEWER', choices: ['intent', 'code'], help: 'Run only one reviewer.' },
   { name: 'parallel', default: !['', '0', 'false'].includes(env.PR_REVIEW_PARALLEL ?? ''), help: 'Start the intent and code reviewers ' +
     'together: faster, but always pays for the code review. Default: intent first, and the code review is skipped when a confirmed, ' +
-    'high-impact scope or broken-premise finding shows the change itself is wrong.' },
+    'high-impact scope, broken-premise or violation finding shows the change is wrong, or when the intent review or its judge fails.' },
   { name: 'external', value: 'FILE', help: 'A file with another review to normalize and judge as well.' },
   { name: 'rounds', value: 'N', number: true, choices: ['1', '2'], default: '2', help: '1: judge once. 2: one rebuttal and re-judge round for ' +
     'uncertain findings. Default: 2.' },
   { name: 'judge-batch', value: 'N', number: true, default: env.PR_REVIEW_JUDGE_BATCH || '6', help: 'Findings per judge process. Default: 6.' },
   { name: 'description', value: 'FILE', help: "A description file you wrote, for local changes. Treated as the author's claims." },
-  { name: 'timeout', value: 'SECONDS', number: true, default: env.PR_REVIEW_TIMEOUT || '1800', help: 'Seconds per agent call. Default: 1800.' },
+  { name: 'timeout', value: 'SECONDS', number: true, default: env.PR_REVIEW_TIMEOUT || '300', help: 'Seconds per agent call. Default: 300.' },
+  { name: 'max-time', value: 'SECONDS', number: true, default: env.PR_REVIEW_MAX_TIME || '600', help: 'Seconds for all agent calls ' +
+    'together, with their retries and waits, not counting preparation. When it is used up, running stages are stopped, the rest are ' +
+    'not started and the report is incomplete. 0: no limit. Default: 600.' },
   { name: 'retries', value: 'N', number: true, default: env.PR_REVIEW_RETRIES || '2', help: 'New attempts for an agent call that fails ' +
     'temporarily, such as on a rate limit or a network error. 0 turns this off. Default: 2.' },
   { name: 'max-parts', value: 'N', number: true, default: env.PR_REVIEW_MAX_PARTS || '8', help: 'Most code reviewers a large change is divided ' +
@@ -54,7 +57,7 @@ export type Options = {
   target?: string; base?: string; reviewModel?: string; judgeModel?: string; effort?: string; head?: string; committedOnly: boolean;
   remote: string; agent: string; intentAgent?: string; codeAgent?: string; judgeAgent?: string; checkAgent?: string;
   codeReview: 'auto' | 'builtin' | 'own'; only?: 'intent' | 'code'; parallel: boolean; external?: string; rounds: number; judgeBatch: number;
-  description?: string; timeout: number; retries: number; maxParts: number; includeGenerated: boolean; workdir?: string;
+  description?: string; timeout: number; maxTime: number; retries: number; maxParts: number; includeGenerated: boolean; workdir?: string;
   keepSnapshots: boolean; prepareOnly: boolean; contextSource: string[]; noAutoContext: boolean; postReport?: string; approvedHead?: string;
   allowIncomplete: boolean; stageSettings: Record<'review' | 'judge', { model: string | null; effort: string | null }> };
 

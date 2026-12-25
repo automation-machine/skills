@@ -76,6 +76,7 @@ export function renderDecision(f: Json, labels: string[]): string {
   } else if (f.resolution) {
     out.push(text(f.resolution), '');
   }
+  if (text(f.settlement?.missing)) out.push(`Not settled by the available information: ${text(f.settlement.missing)}`, '');
   const detail = [text(f.evidence), '', ...sourceLine(f)];
   if (detail.some(Boolean)) out.push('<details><summary>Why this needs a decision</summary>', '', ...detail, '</details>', '');
   return [...out, ...alsoReported(f)].join('\n').trimEnd() + '\n';
@@ -86,10 +87,17 @@ export function renderFinding(f: Json): string {
   if (f.status !== 'confirmed') labels.push('unverified');
   if (f.origin === 'pre-existing') labels.push('pre-existing');
   if (f.disposition === 'decision-needed') return renderDecision(f, [...labels, f.type.replaceAll('-', ' ')]);
-  const claim = text(f.claim), out = [`### [${labels.join(', ')}] ${codeSpan(location(f))}: ${claim}`, ''];
+  const claim = text(f.claim), settlement: Json | null = f.settled && isObject(f.settlement) ? f.settlement : null;
+  const question = text(isObject(f.decision) && f.decision.question || claim);
+  if (settlement && f.settled === 'no-change') {
+    return [`### ${codeSpan(location(f))}: ${question}`, '', text(settlement.answer), '', text(settlement.evidence), '', ...alsoReported(f)]
+      .join('\n').trimEnd() + '\n';
+  }
+  const out = [`### [${labels.join(', ')}] ${codeSpan(location(f))}: ${claim}`, ''];
+  if (settlement) out.push(`Settled from the available information: ${question} ${text(settlement.answer)}`, '', text(settlement.evidence), '');
   // Keep actionable evidence intact; remove repeated fields rather than truncate prose.
   const seen = new Set([claim, '']);
-  for (const value of [text(f.evidence), text(f.resolution)]) {
+  for (const value of [text(f.evidence), text(settlement?.resolution || f.resolution)]) {
     if (!seen.has(value)) out.push(value, '');
     seen.add(value);
   }
@@ -103,35 +111,38 @@ export function renderFinding(f: Json): string {
 export type Groups = Record<Disposition, Json[]>;
 
 /**
- * The one headline, shared by report.md and final.json.
+ * The one headline, shared by report.md and final.json: yes or no, then the remark.
  *
  * An approval reached despite gaps the reviewers judged around says so, so the gaps cannot be missed.
  */
 export function approvalRecommendation(groups: Groups, incomplete: string[], only?: string, limitations: string[] = []): string {
-  const headline = recommendation(groups, incomplete, only);
-  if (incomplete.length && !headline.startsWith('Review incomplete')) return `Review incomplete. ${headline}`;
-  return headline + (limitations.length && headline.startsWith('Can be approved') ? ' Limitations apply; see below.' : '');
+  let { approvable, remark } = approval(groups, incomplete, only);
+  if (incomplete.length && !remark.startsWith('The review is incomplete')) remark = `The review is incomplete. ${remark}`;
+  else if (limitations.length && approvable) remark += ' Limitations apply; see below.';
+  return `Can be approved: ${approvable ? 'yes' : 'no'}. ${remark}`;
 }
 
-function recommendation(groups: Groups, incomplete: string[], only?: string): string {
-  if (groups.blocking.length) {
-    return `Changes requested: fix the blockers${groups['decision-needed'].length ? ' and resolve the decisions' : ''} before approval.`;
-  }
-  if (groups['decision-needed'].length) return 'Approval pending: a human decision is needed before merge.';
-  if (incomplete.length) return 'Review incomplete: approval pending.';
+/** Whether the change can be approved, and the remark that goes with the answer. */
+export function approval(groups: Groups, incomplete: string[], only?: string): { approvable: boolean; remark: string } {
+  const no = (remark: string) => ({ approvable: false, remark }), yes = (remark: string) => ({ approvable: true, remark });
+  const questions = groups['decision-needed'].length, ask = `${questions} open question${questions === 1 ? '' : 's'}`;
+  if (groups.blocking.length) return no(`Fix the blockers${questions ? ` and answer the ${ask}` : ''} first.`);
+  if (questions) return no(`The author must answer ${ask} first: the available information does not settle ${questions === 1 ? 'it' : 'them'}.`);
+  if (incomplete.length) return no('The review is incomplete.');
   if (groups.noted.some(f => f.status !== 'confirmed' && ['high', 'critical'].includes(f.impact))) {
-    return 'Approval pending: verify the serious concerns before approval.';
+    return no('Verify the serious unverified concerns first.');
   }
-  if (only) return `Approval pending: only the ${only} review was selected.`;
-  if (groups['should-fix'].length) return 'Can be approved with nonblocking issues.';
-  return groups.optional.length ? 'Can be approved: only optional nits.' : 'Can be approved: no blocking issues found.';
+  if (only) return no(`Only the ${only} review was run.`);
+  if (groups['should-fix'].length) return yes('Nonblocking issues remain.');
+  return yes(groups.optional.length ? 'Only optional nits remain.' : 'No blocking issues found.');
 }
 
-const HEADINGS: Record<Disposition, string> = { 'decision-needed': 'Decision needed before merge', blocking: 'Must fix',
-  'should-fix': 'Should fix (nonblocking)', optional: 'Nits (optional, nonblocking)', noted: 'Notes (unverified or pre-existing)' };
+const HEADINGS: Record<Disposition, string> = { 'decision-needed': 'Questions for the author (answer before merge)', blocking: 'Must fix',
+  'should-fix': 'Should fix (nonblocking)', optional: 'Nits (optional, nonblocking)', noted: 'Notes (unverified or pre-existing)',
+  settled: 'Questions settled from the available information (no change needed)' };
 const COUNTED: [Disposition, one: string, more: string][] = [['blocking', 'blocker', 'blockers'],
-  ['decision-needed', 'decision needed', 'decisions needed'], ['should-fix', 'recommended fix', 'recommended fixes'],
-  ['optional', 'nit', 'nits'], ['noted', 'note', 'notes']];
+  ['decision-needed', 'question for the author', 'questions for the author'], ['should-fix', 'recommended fix', 'recommended fixes'],
+  ['optional', 'nit', 'nits'], ['noted', 'note', 'notes'], ['settled', 'settled question', 'settled questions']];
 
 export function renderReport(title: string, head: string, groups: Groups, incomplete: string[], limitations: string[], only?: string,
   context: string[] = [], filesRead = ''): string {
@@ -230,7 +241,11 @@ export function synthesize(runner: Runner, options: Options, reviewers: Record<s
   const surviving = deduplicate(findings.filter(f => f.disposition)).sort(reportOrder);
   const having = (d: Disposition) => surviving.filter(f => f.disposition === d);
   const groups: Groups = { 'decision-needed': having('decision-needed'), blocking: having('blocking'), 'should-fix': having('should-fix'),
-    optional: having('optional'), noted: having('noted') };
+    optional: having('optional'), noted: having('noted'), settled: having('settled') };
+  if (runner.outOfTime) {
+    ws.incomplete.push(`The review's time limit of ${runner.maxTime}s was reached, so the stages listed as failed were stopped or not started ` +
+      '(raise it with --max-time, or use --parallel)');
+  }
   ws.incomplete.push(...Object.entries(runner.stages).filter(([, status]) => status === 'failed').map(([stage]) => `${stage} failed`));
   const unjudged = findings.filter(f => f.judge_failed).length;
   if (unjudged) {
@@ -265,6 +280,7 @@ export function synthesize(runner: Runner, options: Options, reviewers: Record<s
     intent_gate: findings.filter(f => f.gated).map(f => f.uid),
     agents: reviewers, code_review: ws.codeMode, cli_versions: ws.versions, rounds: options.rounds,
     approval_recommendation: approvalRecommendation(groups, ws.incomplete, options.only, limitations),
+    approvable: approval(groups, ws.incomplete, options.only).approvable,
     finding_counts: Object.fromEntries(DISPOSITIONS.map(d => [d, groups[d].length])),
     warnings: ws.warnings, events: runner.events, results, findings,
   }));

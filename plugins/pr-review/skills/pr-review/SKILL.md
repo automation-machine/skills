@@ -1,7 +1,7 @@
 ---
 name: pr-review
 metadata:
-  version: "2.1.1"
+  version: "3.0.0"
   category: Coding
 compatibility: Requires Node.js 24.12+, git, and a signed-in agent CLI (an up-to-date Claude Code, Codex CLI, GitHub Copilot CLI or OpenCode 2). Pull requests also need gh. Claude Code on Linux and WSL also needs bubblewrap and socat; on Windows it needs Git for Windows. Needs network access.
 description: Intent-aware review of a pull request or of local changes, with independent reviewers and a blinded judge, each in a fresh agent process. Checks intent, architecture, evidence and documentation alongside correctness, security and maintainability. Use when the user explicitly asks for /pr-review or $pr-review. With a PR number or URL it reviews that PR; without one it reviews the local working tree, including uncommitted changes, against the default branch.
@@ -9,7 +9,7 @@ description: Intent-aware review of a pull request or of local changes, with ind
 
 # /pr-review
 
-This skill starts a pipeline in which every stage is a new agent process: an intent reviewer, a code reviewer, a judge that tries to refute every finding, and one rebuttal round. Fixed rules turn the result into a report, and a human decides what to merge. `README.md` next to this file explains the design and every option.
+This skill starts a pipeline in which every stage is a new agent process: an intent reviewer, a code reviewer, a judge that tries to refute every finding, one rebuttal round, and a stage that settles open questions from the available information before any goes to the author. Fixed rules turn the result into a report, and a human decides what to merge. `README.md` next to this file explains the design and every option.
 
 ## Keep the review independent
 
@@ -53,10 +53,10 @@ Repositories that the change refers to are read automatically, as temporary copi
 
 ## Present the result
 
-Present `report.md` once, as it is: the recommendation, the counts, and then what to fix and why, in the report's order. Do not add stage summaries or an account of the process.
+Present `report.md` once, as it is: first its answer to whether the change can be approved ("Can be approved: yes" or "no", with the remark), then the counts, and then what to fix and why, in the report's order. Do not add stage summaries or an account of the process.
 
 - Keep an incomplete status, unverified serious concerns and limitations visible.
-- Present each decision with its question, why it matters, the numbered options with pros and cons, and the recommendation. Leave out the folded detail unless the user asks.
+- A question for the author is one that the available information could not settle. Present each with its question, why it matters, the numbered options with pros and cons, the recommendation, and which information is missing. Leave out the folded detail unless the user asks.
 - Point out sources that "Review context" marks as more restricted than the reviewed repository, or of unknown visibility, before a report is posted.
 - Findings can be wrong, also those the judge has confirmed, whichever agent made them. Say so, and check each one against the code before you fix it or call it a defect.
 - Give the local paths of `report.md` and `final.json`, which has everything else, such as rejected findings.

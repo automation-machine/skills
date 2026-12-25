@@ -70,6 +70,20 @@ test('an interrupt during the wait stops the review', async t => {
   assert.equal(left(), 1);
 });
 
+test("no stage starts after the review's time limit, and one that runs is stopped at it", async t => {
+  const tmp = temporary(t), ws = new Workspace(), out = path.join(tmp, 'out.txt');
+  ws.dir = tmp;
+  fakeAgent(tmp, 'setTimeout(() => {}, 60_000);');
+  const slow = new Runner(ws, 30, 2, 2), started = performance.now();
+  assert.equal(await slow.runAgent('code', 'prompt', 'fake', tmp, 'p.md', out), false);
+  assert.ok(performance.now() - started < 20_000);
+  assert.match(slow.events.at(-1)!, /code: FAILED \(stopped: the review's time limit of 2s is used up\)/);
+  assert.equal(await slow.runAgent('judge', 'prompt', 'fake', tmp, 'p.md', out), false);
+  assert.match(slow.events.at(-1)!, /judge: FAILED \(not started: the review's time limit of 2s is used up\)/);
+  assert.equal(slow.outOfTime, true);
+  assert.equal(new Runner(ws, 30).timeLeft(), Infinity);
+});
+
 test('a very long timeout is not taken for none', async () => {
   assert.equal((await run([process.execPath, '-e', ''], { timeout: 9_999_999 })).code, 0);
 });

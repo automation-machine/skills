@@ -5,7 +5,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import * as agents from './agents.mts';
 import { check } from './check_agent.mts';
-import { judge, matchProblems, normalizeFinding, rebuttal, wrongChange, type Finding } from './findings.mts';
+import { intentStop, judge, matchProblems, normalizeFinding, rebuttal, settle, wrongChange, type Finding } from './findings.mts';
 import { help, parse, type Options } from './options.mts';
 import { prepare, refreshHead } from './prepare.mts';
 import { Stopped, stopOnSignals } from './processes.mts';
@@ -129,7 +129,7 @@ async function cliVersions(names: string[]): Promise<Record<string, string>> {
 
 /** Run the stages and write the report. Gives the exit code. */
 async function review(ws: Workspace, options: Options): Promise<number> {
-  const started = performance.now(), runner = new Runner(ws, options.timeout, Math.max(0, options.retries));
+  const started = performance.now(), runner = new Runner(ws, options.timeout, Math.max(0, options.retries), Math.max(0, options.maxTime));
   const warn = (warnings: string[]) => { for (const w of warnings) runner.status(`warning: ${w}`); };
   warn(ws.warnings);
 
@@ -152,21 +152,19 @@ async function review(ws: Workspace, options: Options): Promise<number> {
   let stopped = false;
   if (!options.parallel && reviewers.intent && reviewers.code) {
     // Intent first (the default, to save tokens): judge only the findings that say the change itself
-    // is wrong. A confirmed one stops the review before the code review; an unverified claim never does.
+    // is wrong. The code review runs only when the intent review went well; see intentStop().
     collect('intent', await intent());
     const candidates = findings.filter(wrongChange);
     if (candidates.length) {
       runner.status(`intent first: judging ${candidates.length} finding(s) that may mean the change is wrong`);
       await judge(runner, judging, candidates, 1, batch, true);
     }
-    const gate = candidates.filter(f => f.status === 'confirmed' && wrongChange(f));
-    if (gate.length) {
+    const { gate, reason } = intentStop(Boolean(results.intent), candidates);
+    for (const f of gate) f.gated = true;
+    if (reason) {
       stopped = true;
-      for (const f of gate) f.gated = true;
-      const ids = gate.map(f => f.id).join(', ');
-      runner.status(`intent first: confirmed intent problem (${ids}); code review skipped`);
-      ws.incomplete.push(`Code review skipped: resolve the confirmed intent finding(s) ${ids} first, then review again ` +
-        '(or use --parallel to always run the code review)');
+      runner.status(`intent first: code review skipped (${reason})`);
+      ws.incomplete.push(`Code review skipped: ${reason} (or use --parallel to always run the code review)`);
       if (options.external) {
         ws.incomplete.push(`External review not judged: ${options.external} was skipped together with the code review`);
       }
@@ -192,6 +190,8 @@ async function review(ws: Workspace, options: Options): Promise<number> {
     const again = await rebuttal(runner, reviewers, findings);
     if (again.length) await judge(runner, judging, again, 2, batch);
   }
+  // Confirmed questions and decisions are investigated before any goes to the author.
+  await settle(runner, judging, findings);
   await matchProblems(runner, judging, findings);
 
   await refreshHead(ws);

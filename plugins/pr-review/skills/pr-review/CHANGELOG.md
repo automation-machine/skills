@@ -2,6 +2,20 @@
 
 What each version changes for those who use the skill. The first number goes up when something you have set up may stop working.
 
+## 3.0.0 (2026-12-25)
+
+The headline has new wording and reviews have time limits, so scripts that read the headline, and slow reviews, may need a change.
+
+To upgrade:
+
+- If you read `approval_recommendation` or the first line of `report.md` in a script, read the new `approvable` (true or false) in `final.json` instead. The headline is now "Can be approved: yes" or "Can be approved: no", followed by a remark.
+- An agent call now gets 300 seconds instead of 1800, and all calls together get 600 seconds. For slow models, high effort or large changes, raise `--timeout` and `--max-time` (or `PR_REVIEW_TIMEOUT` and `PR_REVIEW_MAX_TIME`); `--max-time 0` removes the overall limit.
+
+Also changed:
+
+- A confirmed question or decision is first investigated by a fresh agent. What the available information settles becomes an ordinary finding, or is listed as settled when nothing has to change. Only the rest goes to the author, with the missing information named.
+- The code review is also skipped when the intent review confirms a serious breach of an accepted decision or rule, and when the intent review or its judge fails. `--parallel` still runs both.
+
 ## 2.1.1 (2026-12-25)
 
 - The skill tells your agent that findings can be wrong, also confirmed ones, and to check each one against the code before fixing it.

@@ -49,12 +49,22 @@ export class Runner {
   readonly retried: Record<string, number> = {};
   readonly events: string[] = [];
   readonly stages: Record<string, string> = {};
+  /** Seconds for all agent stages together; 0 is no limit. Preparation is not counted. */
+  readonly maxTime: number;
+  /** Whether a stage was stopped or not started because the review's time was used up. */
+  outOfTime = false;
+  readonly #deadline: number;
 
-  constructor(ws: Workspace, timeout: number, retries = 2) {
+  constructor(ws: Workspace, timeout: number, retries = 2, maxTime = 0) {
     this.ws = ws;
     this.timeout = timeout;
     this.retries = retries;
+    this.maxTime = maxTime;
+    this.#deadline = maxTime > 0 ? performance.now() + maxTime * 1000 : Infinity;
   }
+
+  /** Seconds left of the review's time. */
+  timeLeft(): number { return (this.#deadline - performance.now()) / 1000; }
 
   status(line: string): void {
     this.events.push(line);
@@ -103,10 +113,21 @@ export class Runner {
    * stage that used its whole --timeout is not repeated: it would cost the same time and tokens again.
    */
   async runAgent(stage: string, mode: agents.Mode, agent: string, cwd: string, argument: string, out: string): Promise<boolean> {
+    const used = `the review's time limit of ${this.maxTime}s is used up`;
     for (let attempt = 0; ; attempt++) {
       for (const old of [out, `${out}.log`]) fs.rmSync(old, { force: true }); // a failure must not be explained by an earlier attempt
+      if (this.timeLeft() < 1) {
+        this.outOfTime = true;
+        this.status(`${stage}: FAILED (not started: ${used})`);
+        return false;
+      }
       const failure = await this.#attempt(stage, mode, agent, cwd, argument, out);
       if (!failure) return true;
+      if (this.timeLeft() < 1) {
+        this.outOfTime = true;
+        this.status(`${stage}: FAILED (stopped: ${used})`);
+        return false;
+      }
       if (!failure.temporary || attempt >= this.retries) {
         this.status(`${stage}: FAILED (${failure.reason})` + (attempt ? ` after ${attempt + 1} attempts` : ''));
         return false;
@@ -123,7 +144,8 @@ export class Runner {
   async #attempt(stage: string, mode: agents.Mode, agent: string, cwd: string, argument: string,
     out: string): Promise<{ reason: string; temporary: boolean } | null> {
     try {
-      const { code, stderr } = await agents.call(agent, mode, this.ws.dir, argument, out, this.timeout, stage, cwd);
+      const timeout = Math.max(1, Math.min(this.timeout, Math.ceil(this.timeLeft())));
+      const { code, stderr } = await agents.call(agent, mode, this.ws.dir, argument, out, timeout, stage, cwd);
       if (code === 0) return null;
       return { reason: `exit ${code}: ${failureReason(stderr, out)}`, temporary: isTemporary(finalErrors(stderr, out).join('\n')) };
     } catch (error) {

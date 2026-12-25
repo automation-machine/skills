@@ -1,6 +1,6 @@
 // What happens to a finding: the judge, the rebuttal, the merge policy, and collapsing what was reported twice.
 import { createHash } from 'node:crypto';
-import { DECISION_TYPES, IMPACTS, ORIGINS, TYPES, VERDICTS } from './contract.mts';
+import { DECISION_TYPES, IMPACTS, ORIGINS, TYPES, VERDICTS, isObject } from './contract.mts';
 import type { Runner } from './runner.mts';
 import type { Json } from './workspace.mts';
 
@@ -11,9 +11,9 @@ export type Finding = Json & { uid: string; stage: string; agent: string; type: 
 const PUBLIC_FIELDS = ['lens', 'type', 'impact', 'origin', 'file', 'line_start', 'line_end', 'claim', 'evidence', 'source', 'needs_decision',
   'resolution', 'decision'];
 
-export type Disposition = 'decision-needed' | 'blocking' | 'should-fix' | 'optional' | 'noted';
+export type Disposition = 'decision-needed' | 'blocking' | 'should-fix' | 'optional' | 'noted' | 'settled';
 /** In report order. */
-export const DISPOSITIONS: Disposition[] = ['decision-needed', 'blocking', 'should-fix', 'optional', 'noted'];
+export const DISPOSITIONS: Disposition[] = ['decision-needed', 'blocking', 'should-fix', 'optional', 'noted', 'settled'];
 
 const serious = (f: Json): boolean => f.impact === 'high' || f.impact === 'critical';
 
@@ -101,25 +101,79 @@ export async function rebuttal(runner: Runner, reviewers: Record<string, string>
   return again;
 }
 
+// ------------------------------------------------------------------ open questions
+
+/**
+ * Confirmed questions and decisions: one fresh agent settles those that the available information answers, so that
+ * only the rest go to the author. A question without a valid answer stays open.
+ */
+export async function settle(runner: Runner, agent: string, findings: Finding[]): Promise<void> {
+  const open = findings.filter(f => disposition(f) === 'decision-needed');
+  if (!open.length) return;
+  const stage = 'judge-settle', ids = numbered('S', open); // agents.mts gives judge* stages the judge's model
+  const data = (await runner.fanOut('settle.md', 'settlements', [{ agent, stage,
+    items: [...ids].map(([id, f]) => blind(f, id, { judge_reason: f.judge_reason ?? null })) }])).get(stage);
+  const answers = byId(data?.settlements ?? []);
+  if (data && !sameKeys(answers, ids)) runner.stages[stage] = 'failed';
+  for (const [id, f] of ids) {
+    const a = answers.get(id);
+    if (!a) {
+      f.history.push('settle: no answer');
+    } else if (a.outcome === 'ask-author') {
+      f.settlement = { outcome: 'ask-author', missing: a.missing };
+      f.history.push('settle: ask the author');
+    } else {
+      const options = isObject(f.decision) && Array.isArray(f.decision.options) ? f.decision.options.length : 0;
+      f.settled = a.change_needed ? 'change' : 'no-change';
+      f.settlement = { outcome: 'settled', option: a.option >= 1 && a.option <= options ? a.option : null, answer: a.answer,
+        evidence: a.evidence, resolution: a.change_needed ? a.resolution : null };
+      f.history.push(`settle: settled, ${a.change_needed ? 'change needed' : 'no change needed'}`);
+    }
+  }
+}
+
 // ------------------------------------------------------------------ the merge policy
 
 /** Derived from verification, type, origin and impact, never judged by a model. */
-export function disposition(f: Pick<Finding, 'status' | 'type' | 'needs_decision' | 'origin' | 'impact'>): Disposition | null {
+export function disposition(f: Pick<Finding, 'status' | 'type' | 'needs_decision' | 'origin' | 'impact'> & { settled?: string | null }): Disposition | null {
   if (f.status === 'refuted' || f.status === 'withdrawn') return null;
   if (f.status !== 'confirmed') return 'noted';
-  if (f.needs_decision || DECISION_TYPES.includes(f.type)) return 'decision-needed';
+  if (f.needs_decision || DECISION_TYPES.includes(f.type)) {
+    // A question that the available information settled is no longer the author's to answer: it is closed when the
+    // change is right as it is, and an ordinary finding when the change must follow the answer.
+    if (f.settled === 'no-change') return 'settled';
+    if (f.settled !== 'change') return 'decision-needed';
+  }
   if (f.origin === 'pre-existing') return 'noted';
   return serious(f) ? 'blocking' : f.impact === 'medium' ? 'should-fix' : 'optional';
 }
 
-// Only findings that the change should not exist in this form. A decision violation is excluded: it may
-// be resolved by amending the decision and keeping the code, so code defects still matter (in a benchmark
-// case, stopping on violations lost a high-impact code defect).
-export const GATE_TYPES = ['scope', 'broken-premise'];
+// Findings that the change should not exist in this form, or that it breaks accepted documentation and rules.
+// A violation stops the review too: the author settles it (fix the code or amend the decision) before the code
+// review is paid for. The cost: in a benchmark case, stopping on violations lost a high-impact code defect, which
+// now surfaces only in the review after the violation is resolved (or with --parallel).
+export const GATE_TYPES = ['scope', 'broken-premise', 'violation'];
 
 /** Intent-first gate: an introduced, high-impact finding that the change itself is wrong. */
 export const wrongChange = (f: Pick<Finding, 'stage' | 'type' | 'impact' | 'origin'>): boolean =>
   f.stage === 'intent' && GATE_TYPES.includes(f.type) && serious(f) && f.origin === 'introduced';
+
+/**
+ * After the intent review and the gate's judge: the confirmed gate findings, and why the code review is skipped.
+ *
+ * The code review runs only when the intent review went well: it answered, and every finding that could stop the
+ * review was judged and none was confirmed. A failed stage stops the review as well, so that a new run pays for the
+ * failed stage only.
+ */
+export function intentStop(answered: boolean, candidates: Finding[]): { gate: Finding[]; reason: string | null } {
+  if (!answered) return { gate: [], reason: 'the intent review failed, so intent is not established; run the review again' };
+  const ids = (found: Finding[]): string => found.map(f => f.id).join(', ');
+  const gate = candidates.filter(f => f.status === 'confirmed' && wrongChange(f));
+  if (gate.length) return { gate, reason: `resolve the confirmed intent finding(s) ${ids(gate)} first, then review again` };
+  const failed = candidates.filter(f => f.judge_failed);
+  if (failed.length) return { gate, reason: `the judge failed on the intent finding(s) ${ids(failed)} that may stop the review; run the review again` };
+  return { gate, reason: null };
+}
 
 // ------------------------------------------------------------------ duplicates
 

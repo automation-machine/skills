@@ -38,7 +38,7 @@ test('a partial review is incomplete, not failed', async t => {
 test('a skipped file makes the review incomplete', async t => {
   const work = await pipeline(t).review([], { expected: 2, mock: { OMIT_FILE_STAGE: 'code' } }), report = work.text('report.md');
   assert.deepEqual(work.json('final.json').incomplete_reasons, ['code: 1 of 2 changed files not accounted for: `søg.md`']);
-  assert.match(report, /Review incomplete\./);
+  assert.match(report, /^\*\*Can be approved: no\. The review is incomplete\./m);
   assert.match(report, /intent 2 of 2, code 1 of 2/);
 });
 
@@ -49,7 +49,7 @@ test('a file left unread with a reason is a limitation', async t => {
 });
 
 test('without a comparison of the findings, the review is still complete', async t => {
-  const { review } = pipeline(t), mock = { CONFIRM_ALL: '1', SAME: 'Unvalidated path|AC-2 has no test' };
+  const { review } = pipeline(t), mock = { CONFIRM_ALL: '1', SAME: 'Unvalidated path|AC-2 has no test', SETTLE: 'ask' };
   const merged = await review(['--parallel'], { mock });
   const failed = await review(['--parallel'], { mock: { ...mock, FAIL_STAGE: 'judge-duplicates' } });
   const [a, b] = [merged, failed].map(work => work.json('final.json'));
@@ -64,6 +64,54 @@ test('without a comparison of the findings, the review is still complete', async
   assert.deepEqual(['stage', 'agent', 'uid', 'status'].filter(key => given.has(key)), []);
   // It is not made when one reviewer has all the findings.
   assert.ok(!(await review(['--only', 'code'])).has('inputs/judge-duplicates.json'));
+});
+
+test('the code review runs only when the intent review went well', async t => {
+  const { review } = pipeline(t), ran = (work: { has: (file: string) => boolean }) => work.has('out/code.txt');
+  const skipped = (work: { json: (file: string) => any }) => work.json('final.json').incomplete_reasons.find((r: string) => r.startsWith('Code review skipped'));
+  assert.ok(ran(await review([], { mock: { GATE_VERDICT: 'uncertain' } })));
+  // A confirmed breach of an accepted decision stops it, like a confirmed scope problem.
+  const stopped = await review([], { expected: 2, mock: { GATE_VERDICT: 'confirmed', I2_TYPE: 'violation' } });
+  assert.ok(!ran(stopped));
+  assert.match(skipped(stopped), /resolve the confirmed intent finding\(s\) I2 first/);
+  assert.deepEqual(stopped.json('final.json').intent_gate, ['intent:I2']);
+  // So does a failed intent review, and a judge that fails on a finding that could stop the review.
+  const failed = await review(['--retries', '0'], { expected: 1, mock: { FAIL_STAGE: 'intent' } });
+  assert.ok(!ran(failed));
+  assert.match(skipped(failed), /the intent review failed/);
+  const unjudged = await review(['--retries', '0'], { expected: 2, mock: { FAIL_STAGE: 'judge-gate-b1' } });
+  assert.ok(!ran(unjudged));
+  assert.match(skipped(unjudged), /the judge failed on the intent finding\(s\) I2/);
+  assert.ok(ran(await review(['--parallel', '--retries', '0'], { expected: 2, mock: { FAIL_STAGE: 'intent' } })));
+});
+
+test('open questions are settled before they reach the author', async t => {
+  const { review } = pipeline(t), mock = { CONFIRM_ALL: '1', EMPTY: '' };
+  const counts = async (settle: string, expected = 0, more = {}) => {
+    const work = await review(['--only', 'intent'], { expected, mock: { ...mock, SETTLE: settle, ...more } });
+    return { final: work.json('final.json'), report: work.text('report.md'), work };
+  };
+  const change = await counts('change');
+  assert.deepEqual([change.final.finding_counts['decision-needed'], change.final.finding_counts['should-fix']], [0, 2]);
+  assert.match(change.report, /Settled from the available information: Which transport should the README describe\? Mock: decision 007/);
+  const kept = await counts('no-change');
+  assert.deepEqual([kept.final.finding_counts['decision-needed'], kept.final.finding_counts.settled], [0, 1]);
+  assert.match(kept.report, /## Questions settled from the available information \(no change needed\)/);
+  const asked = await counts('ask');
+  assert.equal(asked.final.finding_counts['decision-needed'], 1);
+  assert.equal(asked.final.approvable, false);
+  assert.match(asked.report, /^\*\*Can be approved: no\. Fix the blockers and answer the 1 open question first\.\*\*$/m);
+  assert.match(asked.report, /Not settled by the available information: Mock: which transport is deployed/);
+  // The question is given blinded, with the judge's reason; a failed stage leaves it with the author.
+  const given = new Set(asked.work.json('inputs/judge-settle.json').findings.flatMap(Object.keys));
+  assert.deepEqual([given.has('judge_reason'), given.has('decision'), given.has('stage'), given.has('agent')], [true, true, false, false]);
+  const failed = await counts('change', 2, { FAIL_STAGE: 'judge-settle' });
+  assert.deepEqual([failed.final.finding_counts['decision-needed'], failed.final.complete], [1, false]);
+});
+
+test('--max-time 0 removes the time limit', async t => {
+  const work = await pipeline(t).review(['--max-time', '0'], {});
+  assert.equal(work.json('final.json').complete, true);
 });
 
 test('a wrong agent is reported before the review starts', async t => {

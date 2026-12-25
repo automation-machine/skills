@@ -2,30 +2,53 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DISPOSITIONS } from '../scripts/findings.mts';
-import { approvalRecommendation, renderReport, type Groups } from '../scripts/report.mts';
+import path from 'node:path';
+import { SKILL_DIR } from '../scripts/agents.mts';
+import { approval, approvalRecommendation, renderFinding, renderReport, type Groups } from '../scripts/report.mts';
+import { read } from '../scripts/text.mts';
 import type { Json } from '../scripts/workspace.mts';
 
 const groups = (found: Partial<Groups> = {}): Groups => ({ ...Object.fromEntries(DISPOSITIONS.map(d => [d, []])), ...found }) as Groups;
+const README = read(path.join(SKILL_DIR, 'README.md'));
 const one: Json[] = [{ status: 'confirmed', impact: 'medium' }], serious: Json[] = [{ status: 'uncertain', impact: 'high' }];
 
 test('the headline', () => {
-  const cases: [found: Partial<Groups>, headline: string, incomplete: string][] = [
-    [{ blocking: one, 'should-fix': one }, 'Changes requested: fix the blockers before approval.', 'Review incomplete. Changes requested: fix the blockers before approval.'],
-    [{ blocking: one, 'decision-needed': one }, 'Changes requested: fix the blockers and resolve the decisions before approval.',
-      'Review incomplete. Changes requested: fix the blockers and resolve the decisions before approval.'],
-    [{ 'decision-needed': one, noted: serious }, 'Approval pending: a human decision is needed before merge.',
-      'Review incomplete. Approval pending: a human decision is needed before merge.'],
-    [{ noted: serious, 'should-fix': one }, 'Approval pending: verify the serious concerns before approval.', 'Review incomplete: approval pending.'],
-    [{ noted: [{ status: 'confirmed', impact: 'high' }] }, 'Can be approved: no blocking issues found.', 'Review incomplete: approval pending.'],
-    [{ 'should-fix': one, optional: one }, 'Can be approved with nonblocking issues.', 'Review incomplete: approval pending.'],
-    [{ optional: one }, 'Can be approved: only optional nits.', 'Review incomplete: approval pending.'],
-    [{}, 'Can be approved: no blocking issues found.', 'Review incomplete: approval pending.']];
-  for (const [found, headline, incomplete] of cases) {
-    const limited = headline + (headline.startsWith('Can be approved') ? ' Limitations apply; see below.' : '');
+  const cases: [found: Partial<Groups>, approvable: boolean, remark: string][] = [
+    [{ blocking: one, 'should-fix': one }, false, 'Fix the blockers first.'],
+    [{ blocking: one, 'decision-needed': one }, false, 'Fix the blockers and answer the 1 open question first.'],
+    [{ 'decision-needed': [...one, ...one], noted: serious }, false,
+      'The author must answer 2 open questions first: the available information does not settle them.'],
+    [{ noted: serious, 'should-fix': one }, false, 'Verify the serious unverified concerns first.'],
+    [{ noted: [{ status: 'confirmed', impact: 'high' }] }, true, 'No blocking issues found.'],
+    [{ 'should-fix': one, optional: one, settled: one }, true, 'Nonblocking issues remain.'],
+    [{ optional: one }, true, 'Only optional nits remain.'],
+    [{ settled: one }, true, 'No blocking issues found.']];
+  for (const [found, approvable, remark] of cases) {
+    const headline = `Can be approved: ${approvable ? 'yes' : 'no'}. ${remark}`;
     assert.equal(approvalRecommendation(groups(found), []), headline);
-    assert.equal(approvalRecommendation(groups(found), [], undefined, ['gap']), limited);
-    assert.equal(approvalRecommendation(groups(found), ['failed'], undefined, ['gap']), incomplete);
+    assert.equal(approval(groups(found), []).approvable, approvable);
+    assert.equal(approvalRecommendation(groups(found), [], undefined, ['gap']), headline + (approvable ? ' Limitations apply; see below.' : ''));
+    // An incomplete review is never approvable, and still names blockers and open questions.
+    assert.equal(approvalRecommendation(groups(found), ['failed'], undefined, ['gap']),
+      `Can be approved: no. The review is incomplete.${found.blocking || found['decision-needed'] ? ' ' + remark : ''}`);
+    // The README's table has every remark; a count is written out there.
+    if (!/\d/.test(remark)) assert.ok(README.includes(remark), remark);
   }
-  assert.equal(approvalRecommendation(groups({ optional: one }), [], 'code'), 'Approval pending: only the code review was selected.');
-  assert.match(renderReport('T', 'abc', groups(), [], ['gap']), /^\*\*Can be approved: no blocking issues found\. Limitations apply; see below\.\*\*$/m);
+  assert.equal(approvalRecommendation(groups({ optional: one }), [], 'code'), 'Can be approved: no. Only the code review was run.');
+  assert.match(renderReport('T', 'abc', groups(), [], ['gap']), /^\*\*Can be approved: yes\. No blocking issues found\. Limitations apply; see below\.\*\*$/m);
+});
+
+test('a settled question is shown with its answer, and an open one with what is missing', () => {
+  const decision = { question: 'Keep it?', options: [{ option: 'Yes.', pros: 'P.', cons: 'C.' }, { option: 'No.', pros: 'P.', cons: 'C.' }],
+    recommended: 1, reason: 'R.' };
+  const f = { claim: 'It matters.', evidence: 'Detail.', impact: 'high', type: 'question', origin: 'introduced', status: 'confirmed', file: 'a.py',
+    line_start: 1, line_end: 1, source: {}, resolution: 'Old.', decision };
+  const settlement = { outcome: 'settled', option: 2, answer: 'No.', evidence: 'docs/a.md:3', resolution: 'Remove it.' };
+  const change = renderFinding({ ...f, disposition: 'blocking', settled: 'change', settlement });
+  assert.match(change, /^### \[high\] `a\.py:1`: It matters\.\n\nSettled from the available information: Keep it\? No\.\n\ndocs\/a\.md:3\n/);
+  assert.ok(change.includes('Remove it.') && !change.includes('Old.'));
+  const kept = renderFinding({ ...f, disposition: 'settled', settled: 'no-change', settlement: { ...settlement, resolution: null } });
+  assert.equal(kept, '### `a.py:1`: Keep it?\n\nNo.\n\ndocs/a.md:3\n');
+  const open = renderFinding({ ...f, disposition: 'decision-needed', settlement: { outcome: 'ask-author', missing: 'The deployed transport.' } });
+  assert.match(open, /### Decide: Keep it\?[^]*Not settled by the available information: The deployed transport\./);
 });

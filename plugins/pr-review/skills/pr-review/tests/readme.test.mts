@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { SKILL_DIR } from '../scripts/agents.mts';
 import { DECISION_TYPES, IMPACTS, ORIGINS, TYPES } from '../scripts/contract.mts';
-import { GATE_TYPES, disposition, wrongChange } from '../scripts/findings.mts';
+import { GATE_TYPES, disposition, intentStop, wrongChange, type Finding } from '../scripts/findings.mts';
 import { flags } from '../scripts/options.mts';
 import { renderDecision } from '../scripts/report.mts';
 import { lines, read, sorted } from '../scripts/text.mts';
@@ -34,13 +34,14 @@ const words = (text: string, vocabulary: string[]): string[] =>
 test('the disposition diagram gives the same as the code for every finding', () => {
   const { labels, edges, label } = flow('F["Judged finding"]');
   const results: Record<string, string | null> = { 'Kept in final.json': null, Noted: 'noted', 'Noted as unverified': 'noted',
-    'Needs a human decision': 'decision-needed', Blocking: 'blocking', 'Should fix': 'should-fix', Optional: 'optional' };
+    'Question for the author': 'decision-needed', Settled: 'settled', Blocking: 'blocking', 'Should fix': 'should-fix', Optional: 'optional' };
   type Shape = Parameters<typeof disposition>[0];
   const walk = (f: Shape): string | null => {
     let node = edges.get('F')![0]!.to;
     for (let out = edges.get(node); out; out = edges.get(node)) {
       const question = labels.get(node)!;
       const key = question === 'Status' ? f.status : question === 'Origin' ? f.origin : question === 'Impact' ? f.impact
+        : question.startsWith('Settled') ? f.settled === 'change' ? 'change needed' : f.settled ? 'no change needed' : 'not settled'
         : f.needs_decision || words(question, TYPES).includes(f.type) ? 'yes' : 'no';
       node = out.find(edge => edge.label.split(/,|\bor\b/).some(part => part.trim() === key))!.to;
     }
@@ -49,8 +50,8 @@ test('the disposition diagram gives the same as the code for every finding', () 
     return results[end]!;
   };
   for (const status of ['confirmed', 'refuted', 'uncertain', 'withdrawn']) for (const type of TYPES) for (const needs_decision of [false, true]) {
-    for (const origin of ORIGINS) for (const impact of IMPACTS) {
-      const f = { status, type, needs_decision, origin, impact };
+    for (const origin of ORIGINS) for (const impact of IMPACTS) for (const settled of [null, 'change', 'no-change']) {
+      const f = { status, type, needs_decision, origin, impact, settled };
       assert.equal(walk(f), disposition(f), JSON.stringify(f));
     }
   }
@@ -65,12 +66,27 @@ test('the main flow', () => {
   assert.match(gate, /introduced/);
   assert.ok(!wrongChange({ ...scope, origin: 'pre-existing' }) && !wrongChange({ ...scope, stage: 'code' }));
   assert.ok(edges.get('I')!.some(edge => edge.to === 'J1')); // intent findings reach the judge
+  // The code review runs only when the intent review went well: three ways lead to the stop.
+  const stops = ['I', 'JG'].flatMap(from => edges.get(from)!.filter(edge => edge.to === 'X').map(edge => edge.label));
+  assert.deepEqual(stops.map(text => /stage failed|confirmed/.exec(text)?.[0]), ['stage failed', 'confirmed', 'stage failed']);
+  const candidate = (status: string, extra = {}) => ({ id: 'I1', stage: 'intent', type: 'violation', impact: 'high', origin: 'introduced',
+    status, ...extra }) as unknown as Finding;
+  const confirmed = candidate('confirmed'), unjudged = candidate('uncertain', { judge_failed: true });
+  assert.match(intentStop(false, []).reason!, /intent review failed/);
+  assert.deepEqual([intentStop(true, [confirmed]).gate, intentStop(true, [unjudged]).gate], [[confirmed], []]);
+  assert.match(intentStop(true, [unjudged]).reason!, /judge failed on the intent finding\(s\) I1/);
+  for (const passes of [[], [candidate('refuted')], [candidate('uncertain')], [candidate('confirmed', { impact: 'medium' })]]) {
+    assert.equal(intentStop(true, passes).reason, null);
+  }
+  // Open questions are settled before the report.
+  assert.match(labels.get('Q')!, /Settle open questions/);
+  assert.ok(['R', 'J2', 'X'].every(from => edges.get(from)!.some(edge => edge.to === 'Q')));
   assert.match(README, /--rounds 2 \(default\)/);
   assert.equal(flags({}).find(f => f.name === 'rounds')!.default, '2');
 });
 
 test('the question flow', () => {
-  const { label } = flow('Search the workspace first'), decision = label('Decision finding'), report = label('report.md');
+  const { label, edges } = flow('Search the workspace first'), decision = label('Decision finding'), report = label('report.md');
   assert.deepEqual(words(decision, TYPES), sorted(DECISION_TYPES));
   assert.match(decision, /needs_decision/);
   // The rule to answer first is for reviewers only.
@@ -79,6 +95,14 @@ test('the question flow', () => {
   // Conversion and repair keep questions.
   for (const text of [prompt('normalize.md'), README]) assert.match(text, /Not stated in the external review\./);
   assert.match(prompt('repair.md'), /Never drop a question or decision/);
+  // A confirmed question goes to the settle stage; only what stays open reaches the author.
+  assert.ok(edges.get('J')!.some(edge => edge.to === 'SE') && edges.get('RB')!.some(edge => edge.to === 'SE'));
+  assert.equal(edges.get('SE')!.length, 3);
+  assert.match(label('Question for the author'), /Can be approved: no/);
+  assert.match(prompt('settle.md'), /The reviewer's recommendation is a claim, not evidence\./);
+  assert.equal(flags({}).find(f => f.name === 'max-time')!.default, '600');
+  assert.equal(flags({}).find(f => f.name === 'timeout')!.default, '300');
+  assert.match(README, /`--timeout` \(300 seconds\)[^]*`--max-time` \(600 seconds/);
   const option = (text: string) => ({ option: text, pros: 'P.', cons: 'C.' });
   const shown = renderDecision({ claim: 'Why.', evidence: 'E.', file: 'a.py', line_start: 1, line_end: 1, source: {},
     decision: { question: 'Keep it?', options: [option('Yes.'), option('No.')], recommended: 1, reason: 'R.' } }, ['medium']);
