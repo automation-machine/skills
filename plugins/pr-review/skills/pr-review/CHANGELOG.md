@@ -2,6 +2,12 @@
 
 What each version changes for those who use the skill. The first number goes up when something you have set up may stop working.
 
+## 2.2.1 (2026-12-25)
+
+- An agent call gets 900 seconds and all calls together 1800, instead of 300 and 600. A review with DeepSeek at high effort could not finish within the earlier limits.
+- A retry is not waited for when its wait would pass `--max-time`; before, a review could run a few minutes past the limit.
+- A failure in the last second before the limit keeps its own reason in the report.
+
 ## 2.2.0 (2026-12-25)
 
 - The headline answers "Can be approved: yes" or "Can be approved: no", followed by a remark. `final.json` has the answer alone as `approvable`.

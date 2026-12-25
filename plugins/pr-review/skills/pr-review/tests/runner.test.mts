@@ -9,7 +9,7 @@ import { Workspace } from '../scripts/workspace.mts';
 import { fakeAgent, replace, temporary } from './temporary.mts';
 
 /** An agent that fails with the given messages, one per attempt, and then succeeds. */
-function failing(t: TestContext, messages: string[], { retries = 2, to = 'answer' } = {}) {
+function failing(t: TestContext, messages: string[], { retries = 2, to = 'answer', maxTime = 0 } = {}) {
   const tmp = temporary(t), waits: number[] = [], ws = new Workspace(), out = path.join(tmp, 'out.txt');
   replace(t, waiting, 'pause', async (seconds: number) => { waits.push(seconds); return true; });
   write(path.join(tmp, 'messages.json'), JSON.stringify(messages));
@@ -19,7 +19,7 @@ fs.writeFileSync('messages.json', JSON.stringify(messages));
 (message && '${to}' === 'stderr' ? process.stderr : process.stdout).write(message ?? 'fine');
 process.exitCode = message ? 1 : 0;`, { answer: to === 'log' ? 'file' : 'stdout' });
   ws.dir = tmp;
-  const runner = new Runner(ws, 30, retries);
+  const runner = new Runner(ws, 30, retries, maxTime);
   const left = () => JSON.parse(read(path.join(tmp, 'messages.json'))).length;
   return { runner, waits, out, left, start: () => runner.runAgent('code', 'prompt', 'fake', tmp, 'p.md', out) };
 }
@@ -82,6 +82,19 @@ test("no stage starts after the review's time limit, and one that runs is stoppe
   assert.match(slow.events.at(-1)!, /judge: FAILED \(not started: the review's time limit of 2s is used up\)/);
   assert.equal(slow.outOfTime, true);
   assert.equal(new Runner(ws, 30).timeLeft(), Infinity);
+});
+
+test("a retry is not waited for when the wait would pass the review's time limit", async t => {
+  const { runner, start, left, waits } = failing(t, Array(2).fill('API Error: 529 Overloaded'), { maxTime: 25 });
+  assert.equal(await start(), false);
+  assert.deepEqual([left(), waits, runner.outOfTime], [1, [], true]);
+  assert.match(runner.events.at(-1)!, /code: FAILED \(exit 1: .*529 Overloaded.*; not tried again: the review's time limit of 25s is used up before the wait of \d+s ends\)/);
+  // With time for the wait, it is tried again; and a failure of another kind keeps its own reason.
+  assert.equal(await failing(t, ['API Error: 529 Overloaded'], { maxTime: 600 }).start(), true);
+  const other = failing(t, ['Failed to authenticate. API Error: 401 Invalid bearer token'], { maxTime: 25 });
+  assert.equal(await other.start(), false);
+  assert.equal(other.runner.outOfTime, false);
+  assert.match(other.runner.events.at(-1)!, /401 Invalid bearer token/);
 });
 
 test('a very long timeout is not taken for none', async () => {

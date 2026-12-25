@@ -11,11 +11,12 @@ import { environment, temporary } from './temporary.mts';
 
 test('the command line', t => {
   temporary(t); // without the user's settings
-  environment(t, { PR_REVIEW_TIMEOUT: '60', PR_REVIEW_PARALLEL: '0' });
+  environment(t, { PR_REVIEW_TIMEOUT: '60', PR_REVIEW_MAX_TIME: '90', PR_REVIEW_PARALLEL: '0' });
   const options = parse(['7', '--judge-agent=codex', '--context-source', 'a=/x@main', '--context-source', 'b=/y@main', '--committed-only', '--effort', 'low'])!;
   assert.deepEqual([options.target, options.agent, options.judgeAgent, options.contextSource, options.committedOnly, options.timeout, options.parallel],
     ['7', 'auto', 'codex', ['a=/x@main', 'b=/y@main'], true, 60, false]);
   assert.deepEqual(options.stageSettings.review, { model: null, effort: 'low' });
+  assert.deepEqual([options.maxTime, parse(['--max-time', '0'])!.maxTime], [90, 0]);
   for (const args of [['--timeout', 'x'], ['--rounds', '3'], ['--effort', 'huge'], ['--nope'], ['1', '2'], ['--base']]) {
     assert.throws(() => parse(args), { code: 2 }, args.join(' '));
   }

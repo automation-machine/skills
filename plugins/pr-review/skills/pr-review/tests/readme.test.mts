@@ -100,9 +100,9 @@ test('the question flow', () => {
   assert.equal(edges.get('SE')!.length, 3);
   assert.match(label('Question for the author'), /Can be approved: no/);
   assert.match(prompt('settle.md'), /The reviewer's recommendation is a claim, not evidence\./);
-  assert.equal(flags({}).find(f => f.name === 'max-time')!.default, '600');
-  assert.equal(flags({}).find(f => f.name === 'timeout')!.default, '300');
-  assert.match(README, /`--timeout` \(300 seconds\)[^]*`--max-time` \(600 seconds/);
+  assert.equal(flags({}).find(f => f.name === 'max-time')!.default, '1800');
+  assert.equal(flags({}).find(f => f.name === 'timeout')!.default, '900');
+  assert.match(README, /`--timeout` \(900 seconds\)[^]*`--max-time` \(1800 seconds/);
   const option = (text: string) => ({ option: text, pros: 'P.', cons: 'C.' });
   const shown = renderDecision({ claim: 'Why.', evidence: 'E.', file: 'a.py', line_start: 1, line_end: 1, source: {},
     decision: { question: 'Keep it?', options: [option('Yes.'), option('No.')], recommended: 1, reason: 'R.' } }, ['medium']);

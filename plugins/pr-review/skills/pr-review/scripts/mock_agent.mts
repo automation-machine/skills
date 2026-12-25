@@ -33,6 +33,7 @@ function answer(file: string): number {
     }
   }
   if (is('FAIL_STAGE')) return 1;
+  if (is('SLOW_STAGE')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000); // until the pipeline stops it
   if (is('MALFORMED_STAGE')) return say('{"findings": "invalid"}');
 
   const workdir = /Work directory: `([^`]+)`/.exec(prompt)![1]!;
@@ -116,8 +117,9 @@ function answer(file: string): number {
   if (stage.startsWith('judge-r2')) return verdicts(() => 'confirmed', () => 'Mock: new evidence holds.');
   if (stage === 'judge-settle') {
     // By default the first question is settled with a change, the second as it is, and the rest go to the author.
+    // "skip" leaves a question out of the answer.
     const kinds = (setting('SETTLE') ?? 'change,no-change').split(',');
-    return reply({ settlements: items().map((item, i) => {
+    return reply({ settlements: items().filter((_, i) => kinds[i] !== 'skip').map((item, i) => {
       const kind = kinds[i] ?? 'ask', settled = kind !== 'ask';
       return { id: item.id, outcome: settled ? 'settled' : 'ask-author', option: settled ? 1 : null,
         answer: settled ? 'Mock: decision 007 already answers it.' : null, evidence: settled ? 'Mock: docs/decisions/007.md, section Decision.' : null,

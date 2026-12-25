@@ -123,7 +123,7 @@ export class Runner {
       }
       const failure = await this.#attempt(stage, mode, agent, cwd, argument, out);
       if (!failure) return true;
-      if (this.timeLeft() < 1) {
+      if (failure.limited) { // only what the limit itself stopped: another failure keeps its own reason
         this.outOfTime = true;
         this.status(`${stage}: FAILED (stopped: ${used})`);
         return false;
@@ -134,6 +134,11 @@ export class Runner {
       }
       // Parallel stages should not all return at once.
       const delay = Math.round(waiting.delays[Math.min(attempt, waiting.delays.length - 1)]! * (1 + Math.random() / 4));
+      if (delay >= this.timeLeft()) { // the wait alone would pass the limit
+        this.outOfTime = true;
+        this.status(`${stage}: FAILED (${failure.reason}; not tried again: ${used} before the wait of ${delay}s ends)`);
+        return false;
+      }
       this.status(`${stage}: temporary failure (${failure.reason}); retry ${attempt + 1} of ${this.retries} in ${delay}s`);
       if (!await waiting.pause(delay)) throw new Stopped();
       this.retried[stage] = attempt + 1;
@@ -142,14 +147,16 @@ export class Runner {
 
   /** One run of an agent: null, or why it failed and whether that looks temporary. */
   async #attempt(stage: string, mode: agents.Mode, agent: string, cwd: string, argument: string,
-    out: string): Promise<{ reason: string; temporary: boolean } | null> {
+    out: string): Promise<{ reason: string; temporary: boolean; limited?: boolean } | null> {
+    const timeout = Math.max(1, Math.min(this.timeout, Math.ceil(this.timeLeft())));
     try {
-      const timeout = Math.max(1, Math.min(this.timeout, Math.ceil(this.timeLeft())));
       const { code, stderr } = await agents.call(agent, mode, this.ws.dir, argument, out, timeout, stage, cwd);
       if (code === 0) return null;
       return { reason: `exit ${code}: ${failureReason(stderr, out)}`, temporary: isTemporary(finalErrors(stderr, out).join('\n')) };
     } catch (error) {
-      return { reason: error instanceof agents.AgentError ? error.message : outside(error), temporary: false };
+      // Stopped by the review's time limit when that, and not --timeout, set how long the agent got.
+      return { reason: error instanceof agents.AgentError ? error.message : outside(error), temporary: false,
+        limited: error instanceof Timeout && timeout < this.timeout };
     }
   }
 

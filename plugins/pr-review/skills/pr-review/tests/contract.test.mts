@@ -27,6 +27,21 @@ test('the last JSON object with the key is the answer', () => {
   assert.equal(extractJson('{"a": 1}', 'toString'), null);
 });
 
+test('a settlement must say how the question was settled, or what is missing', () => {
+  const settled = { id: 'S1', outcome: 'settled', option: 1, answer: 'A.', evidence: 'docs/a.md:3', change_needed: false, resolution: null };
+  const asked = { id: 'S2', outcome: 'ask-author', missing: 'Which transport is deployed.' };
+  const errors = (...settlements: Json[]) => validationErrors({ settlements }, 'settlements', 'judge-settle');
+  assert.deepEqual(errors(settled, asked), []);
+  assert.deepEqual(errors({ ...settled, option: null, change_needed: true, resolution: 'Remove it.' }), []);
+  for (const change of [{ answer: ' ' }, { evidence: null }, { change_needed: 'no' }, { change_needed: true }, { option: 'first' }, { outcome: 'maybe' },
+    { outcome: undefined }]) {
+    assert.equal(errors({ ...settled, ...change }).length, 1, JSON.stringify(change));
+  }
+  assert.match(errors({ ...asked, missing: '' })[0]!, /settlement S2: ask-author needs missing/);
+  assert.notDeepEqual(errors(settled, { ...asked, id: 'S1' }), []); // one answer per question
+  assert.notDeepEqual(validationErrors({ settlements: 'none' }, 'settlements', 'judge-settle'), []);
+});
+
 test('a large log without an answer is read quickly', () => {
   const start = performance.now();
   assert.equal(extractJson('function f() { return { "a": g({ b: 1 }) } }\n'.repeat(50_000) + '"', 'findings'), null);

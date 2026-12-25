@@ -32,10 +32,10 @@ export const flags = (env: NodeJS.ProcessEnv = process.env): Flag[] => [
     'uncertain findings. Default: 2.' },
   { name: 'judge-batch', value: 'N', number: true, default: env.PR_REVIEW_JUDGE_BATCH || '6', help: 'Findings per judge process. Default: 6.' },
   { name: 'description', value: 'FILE', help: "A description file you wrote, for local changes. Treated as the author's claims." },
-  { name: 'timeout', value: 'SECONDS', number: true, default: env.PR_REVIEW_TIMEOUT || '300', help: 'Seconds per agent call. Default: 300.' },
-  { name: 'max-time', value: 'SECONDS', number: true, default: env.PR_REVIEW_MAX_TIME || '600', help: 'Seconds for all agent calls ' +
+  { name: 'timeout', value: 'SECONDS', number: true, default: env.PR_REVIEW_TIMEOUT || '900', help: 'Seconds per agent call. Default: 900.' },
+  { name: 'max-time', value: 'SECONDS', number: true, default: env.PR_REVIEW_MAX_TIME || '1800', help: 'Seconds for all agent calls ' +
     'together, with their retries and waits, not counting preparation. When it is used up, running stages are stopped, the rest are ' +
-    'not started and the report is incomplete. 0: no limit. Default: 600.' },
+    'not started and the report is incomplete. 0: no limit. Default: 1800.' },
   { name: 'retries', value: 'N', number: true, default: env.PR_REVIEW_RETRIES || '2', help: 'New attempts for an agent call that fails ' +
     'temporarily, such as on a rate limit or a network error. 0 turns this off. Default: 2.' },
   { name: 'max-parts', value: 'N', number: true, default: env.PR_REVIEW_MAX_PARTS || '8', help: 'Most code reviewers a large change is divided ' +

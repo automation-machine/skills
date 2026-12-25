@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
 import { lines, write } from '../scripts/text.mts';
+import type { Json } from '../scripts/workspace.mts';
 import { folders, pipeline } from './pipeline.mts';
 
 test('a full run with uncommitted changes deletes its snapshots', async t => {
@@ -107,11 +108,28 @@ test('open questions are settled before they reach the author', async t => {
   assert.deepEqual([given.has('judge_reason'), given.has('decision'), given.has('stage'), given.has('agent')], [true, true, false, false]);
   const failed = await counts('change', 2, { FAIL_STAGE: 'judge-settle' });
   assert.deepEqual([failed.final.finding_counts['decision-needed'], failed.final.complete], [1, false]);
+  // An answer that leaves a question out, or that breaks the format also after the repair, does the same.
+  for (const more of [{ SETTLE: 'skip' }, { MALFORMED_STAGE: 'judge-settle' }]) {
+    const { final, report } = await counts('change', 2, more);
+    assert.deepEqual([final.finding_counts['decision-needed'], final.stages['judge-settle'], final.approvable], [1, 'failed', false], JSON.stringify(more));
+    assert.ok(final.incomplete_reasons.includes('judge-settle failed'));
+    assert.match(report, /^\*\*Can be approved: no\. The review is incomplete\. Fix the blockers and answer the 1 open question first\.\*\*$/m);
+  }
 });
 
-test('--max-time 0 removes the time limit', async t => {
-  const work = await pipeline(t).review(['--max-time', '0'], {});
-  assert.equal(work.json('final.json').complete, true);
+test("when the review's time is used up, the report says so and shows what was not judged as unverified", async t => {
+  const { review } = pipeline(t);
+  // The intent review never ends; the code review does, but its findings find no time for a judge.
+  const work = await review(['--parallel', '--max-time', '6'], { expected: 2, mock: { SLOW_STAGE: 'intent' } });
+  const final = work.json('final.json'), status = work.text('status.txt');
+  assert.match(status, /intent: FAILED \(stopped: the review's time limit of 6s is used up\)/);
+  assert.match(status, /judge-r1-b1: FAILED \(not started: the review's time limit of 6s is used up\)/);
+  assert.deepEqual([final.complete, final.approvable], [false, false]);
+  assert.match(final.incomplete_reasons[0], /^The review's time limit of 6s was reached/);
+  assert.ok(final.findings.length && final.findings.every((f: Json) => f.status === 'uncertain' && f.judge_failed && f.disposition === 'noted'));
+  assert.match(work.text('report.md'), /^\*\*Can be approved: no\. The review is incomplete\.\*\*$/m);
+  assert.match(work.text('report.md'), /\[critical, unverified\]/);
+  assert.equal((await review(['--max-time', '0'])).json('final.json').complete, true);
 });
 
 test('a wrong agent is reported before the review starts', async t => {
