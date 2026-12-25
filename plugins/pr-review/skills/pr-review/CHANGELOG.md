@@ -2,6 +2,12 @@
 
 What each version changes for those who use the skill. The first number goes up when something you have set up may stop working.
 
+## 2.1.0 (2026-12-25)
+
+- OpenCode 2 works without setup: `--agent opencode`. Name a model with `PR_REVIEW_OPENCODE_MODEL`, for example `openrouter/z-ai/glm-5.3#high`; otherwise OpenCode uses its own default. If you had an agent file of your own named `opencode.json`, it still takes precedence.
+- `--agent auto` also finds OpenCode, after Claude Code, Codex and Copilot.
+- The report says so when an agent has no option for the effort you chose.
+
 ## 2.0.2 (2026-12-24)
 
 - On Linux, a review with Claude no longer leaves empty files such as `~/.bash_profile` in your home directory. Bash skips `~/.profile` when that file is there, so programs in `~/.local/bin` could disappear from `PATH`. If you ran an earlier version on Linux and have an empty `~/.bash_profile` that you did not make, delete it.

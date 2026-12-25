@@ -14,7 +14,7 @@ const windows = process.platform === 'win32';
 export const SKILL_DIR = path.dirname(import.meta.dirname);
 const BUNDLED = path.join(SKILL_DIR, 'agent-configs');
 /** What --agent auto looks for, in this order. */
-export const AUTO = ['claude', 'codex', 'copilot'];
+export const AUTO = ['claude', 'codex', 'copilot', 'opencode'];
 
 type Review = { label: string; skill?: string; arguments?: string; run?: string[]; permissions?: string[]; default?: boolean };
 type Fields = {
@@ -309,6 +309,8 @@ export function notes(name: string): string[] {
     found.push('Claude reviewers cannot read Git history on this machine: bubblewrap and socat are missing or not allowed to run.');
   }
   if (spec.git === 'script' && windows) found.push(`${name} reviewers may be unable to read Git history on Windows.`);
+  const { effort } = tuning(spec, 'review');
+  if (effort && !spec.effort) found.push(`Effort '${effort}' was not used: ${name} has no option for it.`);
   if (spec.unchecked) found.push(`Agent ${name} comes from your own configuration; the pipeline does not enforce that it is read-only.`);
   return found;
 }

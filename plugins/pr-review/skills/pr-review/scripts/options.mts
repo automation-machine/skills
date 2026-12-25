@@ -13,8 +13,8 @@ export const flags = (env: NodeJS.ProcessEnv = process.env): Flag[] => [
   { name: 'head', value: 'REF', help: 'Review this local branch or ref (commits only) instead of the current checkout.' },
   { name: 'committed-only', help: 'Ignore uncommitted changes in the current checkout.' },
   { name: 'remote', value: 'NAME', default: 'origin', help: 'Git remote. Default: origin.' },
-  { name: 'agent', value: 'NAME', default: env.PR_REVIEW_AGENT || 'auto', help: 'CLI for all stages: claude, codex, copilot, one you ' +
-    'configured (see README.md), mock, or auto (the first of those three found on PATH). Default: auto.' },
+  { name: 'agent', value: 'NAME', default: env.PR_REVIEW_AGENT || 'auto', help: 'CLI for all stages: claude, codex, copilot, opencode, one ' +
+    'you configured (see README.md), mock, or auto (the first of those four found on PATH). Default: auto.' },
   { name: 'intent-agent', value: 'NAME', help: 'CLI for the intent reviewer. Default: --agent.' },
   { name: 'code-agent', value: 'NAME', help: 'CLI for the code reviewer. Default: --agent.' },
   { name: 'judge-agent', value: 'NAME', help: 'CLI for the judge. Default: --agent. A different model is recommended.' },

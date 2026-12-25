@@ -1,0 +1,10 @@
+{
+  "command": "opencode",
+  "run": ["run", "--standalone", "{options}", "{instruction}"],
+  "model": ["--model", "{model}"],
+  "env": {
+    "OPENCODE_CONFIG_CONTENT": "{\"permissions\":[{\"action\":\"*\",\"resource\":\"*\",\"effect\":\"deny\"},{\"action\":\"read\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"glob\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"grep\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"shell\",\"resource\":\"{git} *\",\"effect\":\"allow\"},{\"action\":\"shell\",\"resource\":\"*>*\",\"effect\":\"deny\"}]}",
+    "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+    "OPENCODE_DISABLE_CLAUDE_CODE": "1"
+  }
+}

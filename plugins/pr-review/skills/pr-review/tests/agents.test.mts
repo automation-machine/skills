@@ -10,7 +10,7 @@ import { onPath } from '../scripts/programs.mts';
 import { posix, read, write } from '../scripts/text.mts';
 import { configure, environment, fakeAgent, replace, temporary } from './temporary.mts';
 
-const BUNDLED = ['claude', 'codex', 'copilot'], windows = process.platform === 'win32';
+const BUNDLED = ['claude', 'codex', 'copilot', 'opencode'], windows = process.platform === 'win32';
 
 /** A place to configure agents, on a machine where every CLI is installed. */
 function setUp(t: TestContext) {
@@ -79,6 +79,19 @@ test('Codex is read-only', t => {
     assert.equal(cmd.includes('windows.sandbox="mxc"'), windows);
   }
   assert.deepEqual(review.slice(1, 5), ['exec', 'review', '--base', 'abc123']);
+});
+
+test('OpenCode may only read, search and run the read-only git', t => {
+  const { tmp, command } = setUp(t), { cmd, env } = command('opencode');
+  assert.ok(cmd.includes('--standalone')); // the shared server has the user's permissions, not these
+  const rules = JSON.parse(env.OPENCODE_CONFIG_CONTENT!).permissions as { action: string; resource: string; effect: string }[];
+  assert.deepEqual(rules.map(r => `${r.effect} ${r.action} ${r.resource}`), ['deny * *', 'allow read *', 'allow glob *', 'allow grep *',
+    `allow shell ${agents.gitCommand('opencode', tmp)} *`, 'deny shell *>*']); // the last that matches decides
+  assert.deepEqual([env.OPENCODE_DISABLE_PROJECT_CONFIG, env.OPENCODE_DISABLE_CLAUDE_CODE], ['1', '1']);
+  assert.deepEqual(agents.notes('opencode'), []);
+  environment(t, { PR_REVIEW_OPENCODE_MODEL: 'openrouter/z-ai/glm-5.3#high', PR_REVIEW_EFFORT: 'low' });
+  assert.equal(after(command('opencode').cmd, '--model'), 'openrouter/z-ai/glm-5.3#high');
+  assert.match(agents.notes('opencode').join(' '), /Effort 'low' was not used/);
 });
 
 test('only Copilot gets the GitHub token', t => {

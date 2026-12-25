@@ -1,7 +1,7 @@
 // Run a command so that a timeout stops what it started, and delete trees Git has written.
 //
 // Killing only the process we started would let what an agent CLI has started keep running, and keep the output pipes
-// open. On POSIX each command gets its own process group. Windows has no such group: taskkill follows the parent IDs,
+// open. On POSIX each command gets its own process group, except git and gh, which may ask in the terminal. Windows has no such group: taskkill follows the parent IDs,
 // which finds the agent and the commands it waits for, but not one that Git Bash has let loose in the background.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';

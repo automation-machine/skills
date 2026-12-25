@@ -1,9 +1,9 @@
 ---
 name: pr-review
 metadata:
-  version: "2.0.2"
+  version: "2.1.0"
   category: Coding
-compatibility: Requires Node.js 24.12+, git, and a signed-in agent CLI (an up-to-date Claude Code, Codex CLI or GitHub Copilot CLI). Pull requests also need gh. Claude Code on Linux and WSL also needs bubblewrap and socat; on Windows it needs Git for Windows. Needs network access.
+compatibility: Requires Node.js 24.12+, git, and a signed-in agent CLI (an up-to-date Claude Code, Codex CLI, GitHub Copilot CLI or OpenCode 2). Pull requests also need gh. Claude Code on Linux and WSL also needs bubblewrap and socat; on Windows it needs Git for Windows. Needs network access.
 description: Intent-aware review of a pull request or of local changes, with independent reviewers and a blinded judge, each in a fresh agent process. Checks intent, architecture, evidence and documentation alongside correctness, security and maintainability. Use when the user explicitly asks for /pr-review or $pr-review. With a PR number or URL it reviews that PR; without one it reviews the local working tree, including uncommitted changes, against the default branch.
 ---
 
@@ -20,7 +20,7 @@ This session may be the one that wrote the code. It only starts the pipeline and
 
 ## Run it
 
-Arguments: `$ARGUMENTS`. If that appears literally as `$ARGUMENTS`, take them from the user's message. Pass them on unchanged, and add `--agent <this CLI>` (`claude`, `codex` or `copilot`) unless the user chose an agent.
+Arguments: `$ARGUMENTS`. If that appears literally as `$ARGUMENTS`, take them from the user's message. Pass them on unchanged, and add `--agent <this CLI>` (`claude`, `codex`, `copilot` or `opencode`) unless the user chose an agent.
 
 | The user asks for | Arguments |
 |---|---|

@@ -1,6 +1,6 @@
 # pr-review
 
-Intent-aware, static review of pull requests and local changes. Works with Claude Code, Codex CLI, GitHub Copilot CLI and [agents you add](#add-an-agent).
+Intent-aware, static review of pull requests and local changes. Works with Claude Code, Codex CLI, GitHub Copilot CLI, OpenCode 2 and [agents you add](#add-an-agent).
 
 An intent reviewer and a code reviewer run independently in fresh processes. A blinded judge checks findings, with at most one rebuttal round. A deterministic rule derives dispositions from model judgments; reports remain advisory.
 
@@ -121,7 +121,7 @@ The skill lives in your personal directory, not in the repository under review, 
 node <skill-dir>/scripts/pr_review.mts --help
 ```
 
-From a repository, invoke `/pr-review` (Claude Code, Copilot CLI), `$pr-review` (Codex), or run the script:
+From a repository, invoke `/pr-review` (Claude Code, Copilot CLI, OpenCode), `$pr-review` (Codex), or run the script:
 
 ```sh
 node <skill-dir>/scripts/pr_review.mts 123 --agent codex
@@ -234,7 +234,7 @@ Every agent does intent review, judging and rebuttal with the pipeline's own pro
 |---|---|---|---|
 | Claude Code | `/code-review` | `/code-review` | the pipeline's prompt |
 | Codex | the pipeline's prompt | `codex exec review` | the pipeline's prompt |
-| Copilot | the pipeline's prompt | the pipeline's prompt | the pipeline's prompt |
+| Copilot, OpenCode | the pipeline's prompt | the pipeline's prompt | the pipeline's prompt |
 
 - **`/code-review`** runs inside the isolated code review stage. The stage gives it the prepared diff, converts its findings and accounts for the files that were read. A [large change](#large-changes) is divided as usual, with one `/code-review` per part.
 - `/code-review` is the default for Claude because it held up in a trial in December 2026, on four earlier changes to this skill with 12 known defects. It and the pipeline's prompt each found 10, and `/code-review` reported more additional problems that the judge confirmed. The trial is small, and `/code-review` does not apply the maintainability rubric; use `own` when you need that.
@@ -248,13 +248,14 @@ An agent call that fails temporarily (a rate limit, an overloaded service, a net
 
 Use `--intent-agent`, `--code-agent`, `--judge-agent`, `--only`, `--parallel`, `--external`, `--rounds`, `--judge-batch`, `--retries`, `--max-parts`, `--include-generated` and `--timeout` to select stages and bounds. A different judge model is an experiment to measure, not a guarantee of independence.
 
-Environment defaults: `PR_REVIEW_AGENT`, `PR_REVIEW_CODE_REVIEW`, `PR_REVIEW_TIMEOUT`, `PR_REVIEW_RETRIES`, `PR_REVIEW_JUDGE_BATCH`, `PR_REVIEW_WORKDIR`. Model overrides: `PR_REVIEW_CLAUDE_MODEL`, `PR_REVIEW_CODEX_MODEL`, `PR_REVIEW_COPILOT_MODEL`. Effort overrides: `PR_REVIEW_CLAUDE_EFFORT`, `PR_REVIEW_CODEX_EFFORT`, `PR_REVIEW_COPILOT_EFFORT` (a lowercase level the CLI accepts, such as `medium`; passed as `--effort`, `model_reasoning_effort` and `--reasoning-effort`). Codex stages ignore user config, so set its model and effort here rather than in `~/.codex/config.toml`. `final.json` records each CLI's model and effort. `PR_REVIEW_<CLI>_ARGS` replaces that CLI's permission arguments entirely but keeps the model and effort overrides; use only for a deliberately controlled adapter configuration. `--code-review auto` then uses the pipeline's prompt, because the agent's own reviewer may need permissions that yours leave out. Arguments may contain sensitive settings and are not recorded.
+Environment defaults: `PR_REVIEW_AGENT`, `PR_REVIEW_CODE_REVIEW`, `PR_REVIEW_TIMEOUT`, `PR_REVIEW_RETRIES`, `PR_REVIEW_JUDGE_BATCH`, `PR_REVIEW_WORKDIR`. Model overrides: `PR_REVIEW_CLAUDE_MODEL`, `PR_REVIEW_CODEX_MODEL`, `PR_REVIEW_COPILOT_MODEL`, `PR_REVIEW_OPENCODE_MODEL`. Effort overrides: `PR_REVIEW_CLAUDE_EFFORT`, `PR_REVIEW_CODEX_EFFORT`, `PR_REVIEW_COPILOT_EFFORT` (a lowercase level the CLI accepts, such as `medium`; passed as `--effort`, `model_reasoning_effort` and `--reasoning-effort`). Codex stages ignore user config, so set its model and effort here rather than in `~/.codex/config.toml`. OpenCode uses its own default model unless you name one as `provider/model#variant`, for example `openrouter/z-ai/glm-5.3#high`; the variant is the effort, so `--effort` has no effect there and the report says so. `final.json` records each CLI's model and effort. `PR_REVIEW_<CLI>_ARGS` replaces that CLI's permission arguments entirely but keeps the model and effort overrides; use only for a deliberately controlled adapter configuration. `--code-review auto` then uses the pipeline's prompt, because the agent's own reviewer may need permissions that yours leave out. Arguments may contain sensitive settings and are not recorded.
 
 How strictly an agent is kept to reading depends on its CLI:
 
 - **Claude Code** is [isolated](#isolation-of-claude) from your settings and from files outside the work directory.
 - **Codex** ignores your config and rules and runs in a read-only sandbox. It cannot write, but it can read other files on the machine.
 - **Copilot** loads no custom instructions or built-in MCP servers, is denied writes, and may run only `grep`, `ls`, `cat`, `head`, `tail`, `wc` and the git wrapper.
+- **OpenCode** may read, search and run the git wrapper; its permissions deny everything else, such as writing, redirected output, web access, MCP tools and files outside the work directory. Instructions and plugins from your own OpenCode configuration still load. Version 2 is required.
 - **An agent you add** is restricted only by the arguments you give it. The report says so.
 
 Reviewers run git through `git_ro.mts`, a wrapper limited to history commands that accepts only options known to be harmless, written in full. Options that write files, run programs or read files outside the snapshot (`--output`, external diff, textconv, `--no-index`) are refused. It works only on the review snapshots (`-C base`, `head`, `before` or `sources/<name>`) and points git at the snapshot's own `.git`, so a repository planted inside the PR's files is never used. Prompts alone do not enforce isolation, and some CLIs may still load instruction files while reading snapshots. The judge cannot recover findings a reviewer never produced.
@@ -516,7 +517,7 @@ PR_REVIEW_CODEX_MODEL=gpt-6.1-sol PR_REVIEW_CODEX_EFFORT=medium \
   node <skill-dir>/scripts/pr_review.mts --check-agent codex
 ```
 
-Repeat with `claude` and `copilot` and their `PR_REVIEW_<CLI>_MODEL` and `PR_REVIEW_<CLI>_EFFORT` variables.
+Repeat with the other CLIs you have, and their `PR_REVIEW_<CLI>_MODEL` and `PR_REVIEW_<CLI>_EFFORT` variables.
 
 ### 3. Real-PR trial (several reviews)
 

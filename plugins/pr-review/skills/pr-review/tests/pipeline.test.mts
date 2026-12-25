@@ -71,7 +71,7 @@ test('a wrong agent is reported before the review starts', async t => {
   for (const option of ['--agent', '--judge-agent']) {
     const { code, stdout, stderr } = await start(['--agent', 'mock', option, 'nope']);
     assert.deepEqual([code, stdout], [1, '']);
-    assert.match(stderr, /^Unknown agent 'nope'\. Known agents: claude, codex, copilot/);
+    assert.match(stderr, /^Unknown agent 'nope'\. Known agents: claude, codex, copilot, opencode/);
     assert.doesNotMatch(stderr, /\n +at /);
   }
 });
