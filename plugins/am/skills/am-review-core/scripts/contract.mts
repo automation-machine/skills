@@ -1,4 +1,5 @@
 // What an agent's answer must look like. These rules must match reference/protocol.md and the prompts.
+import { artifactChecks, catalog } from './checks.mts';
 import { sorted } from './text.mts';
 import type { Json } from './workspace.mts';
 
@@ -135,8 +136,12 @@ function findingErrors(data: Json, findings: Json[], stage: string): string[] {
   const errors: string[] = [];
   const list = (field: string): unknown[] => Array.isArray(data[field]) ? data[field] : [];
   if (typeof data.summary !== 'string' || !Array.isArray(data.not_checked)) errors.push('summary (string) and not_checked (array) are required');
+  const checks = new Set([...catalog().map(check => check.id), ...artifactChecks()]);
   for (const f of findings) {
     const label = `finding ${f.id || '?'}`;
+    if (f.check !== null && f.check !== undefined && !checks.has(f.check)) {
+      errors.push(`${label}: check '${String(f.check).slice(0, 40)}' is not the ID of a check, such as I102 or documentation, or null`);
+    }
     const missing = ['id', 'claim', 'evidence'].filter(field => !isText(f[field]));
     if (missing.length) errors.push(`${label}: ${missing.join(', ')} must be non-empty strings`);
     for (const [field, allowed] of [['type', TYPES], ['impact', IMPACTS], ['origin', ORIGINS]] as const) {

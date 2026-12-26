@@ -2,14 +2,7 @@
 
 Compare `before/` with `head/`: does the change make a realistic maintenance task harder? The task must come from current requirements, consumers or failures, not from an imagined future.
 
-| Check | What to look for |
-|---|---|
-| Understandability | Hidden dependencies, ordering rules or misleading contracts |
-| Locality of change | One rule that must now be kept the same in several places |
-| Responsibilities and coupling | Parts that change for different reasons tied together, or a consumer that depends on another part's internals |
-| Necessary complexity | An abstraction, option or extension point that no current requirement uses |
-| Testability | Behavior that cannot be tested reliably because of hidden time, global state or inseparable external calls |
-| Diagnosability | A failure whose cause or failed step can no longer be seen |
+What to look for is in the maintainability checks of the code review, `C301` to `C306`: understandability, locality of change, responsibilities and coupling, necessary complexity, testability and diagnosability.
 
 A finding needs the structure that the change adds or worsens, the maintenance task, the extra work or risk it causes, and a proportionate fix that keeps the behavior. Look for a reason, a caller or an existing facility that refutes the concern before you report it.
 

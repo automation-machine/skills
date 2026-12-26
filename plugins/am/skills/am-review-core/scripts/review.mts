@@ -5,6 +5,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import * as agents from './agents.mts';
 import { check } from './check_agent.mts';
+import { skipped } from './checks.mts';
 import { intentStop, judge, matchProblems, normalizeFinding, rebuttal, settle, wrongChange, type Finding } from './findings.mts';
 import { help, parse, type Options } from './options.mts';
 import { prepare, refreshHead } from './prepare.mts';
@@ -200,7 +201,8 @@ async function review(ws: Workspace, options: Options): Promise<number> {
 
   await refreshHead(ws);
   ws.elapsedSeconds = Math.round((performance.now() - started) / 10) / 100;
-  const report = synthesize(runner, options, options.noJudge ? reviewers : { ...reviewers, judge: judging }, results, findings);
+  const taking = { ...reviewers, ...options.external && !stopped ? { external: options.agent } : {}, ...options.noJudge ? {} : { judge: judging } };
+  const report = synthesize(runner, options, taking, results, findings);
   runner.status('report written');
   console.log(`REPORT ${report}`);
   if (!Object.values(results).some(Boolean)) return 1; // nothing was reviewed: a failed run, not a partial review
@@ -242,6 +244,7 @@ async function start(ws: Workspace, options: Options): Promise<{ code: number; s
   }
   if (options.checkAgent) return { code: await check(options.checkAgent), status: '' };
   if (!options.prepareOnly) checkAgents(options);
+  ws.skippedChecks = skipped([...options.skipCheck, process.env.PR_REVIEW_SKIP_CHECKS ?? '']);
   if (options.external) read(options.external); // a wrong path is an error now, not after the reviews
   await prepare(ws, options);
   if (options.prepareOnly) return { code: 0, status: 'PREPARED' };

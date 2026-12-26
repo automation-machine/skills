@@ -27,6 +27,8 @@ export const flags = (env: NodeJS.ProcessEnv = process.env): Flag[] => [
     'the judge on the review given with --external.' },
   { name: 'no-judge', help: 'With --only intent or --only code: do not judge the findings. The report lists them as not verified and ' +
     'gives no answer.' },
+  { name: 'skip-check', value: 'ID', repeat: true, help: 'Leave a check out of this review, by its ID in checks/intent.md or ' +
+    'checks/code.md; repeatable. $PR_REVIEW_SKIP_CHECKS adds a comma-separated list.' },
   { name: 'parallel', default: !['', '0', 'false'].includes(env.PR_REVIEW_PARALLEL ?? ''), help: 'Start the intent and code reviewers ' +
     'together: faster, but always pays for the code review. Default: intent first, and the code review is skipped when a confirmed, ' +
     'high-impact scope, broken-premise or violation finding shows the change is wrong, or when the intent review or its judge fails.' },
@@ -59,7 +61,7 @@ export const flags = (env: NodeJS.ProcessEnv = process.env): Flag[] => [
 export type Options = {
   target?: string; base?: string; reviewModel?: string; judgeModel?: string; effort?: string; head?: string; committedOnly: boolean;
   remote: string; agent: string; intentAgent?: string; codeAgent?: string; judgeAgent?: string; checkAgent?: string;
-  codeReview: 'auto' | 'builtin' | 'own'; only?: 'intent' | 'code' | 'external'; noJudge: boolean; parallel: boolean; external?: string; rounds: number; judgeBatch: number;
+  codeReview: 'auto' | 'builtin' | 'own'; only?: 'intent' | 'code' | 'external'; noJudge: boolean; skipCheck: string[]; parallel: boolean; external?: string; rounds: number; judgeBatch: number;
   description?: string; timeout: number; maxTime: number; retries: number; maxParts: number; includeGenerated: boolean; workdir?: string;
   keepSnapshots: boolean; prepareOnly: boolean; contextSource: string[]; noAutoContext: boolean; postReport?: string; approvedHead?: string;
   allowIncomplete: boolean; stageSettings: Record<'review' | 'judge', { model: string | null; effort: string | null }> };
@@ -100,6 +102,7 @@ export function parse(args: string[]): Options | null {
   }
   if (options.only === 'external' && !options.external) fail('--only external needs the review to judge: --external FILE');
   if (options.noJudge && options.only !== 'intent' && options.only !== 'code') fail('--no-judge needs --only intent or --only code');
+  if (options.noJudge && options.external) fail('--no-judge cannot be used with --external: a review given to be checked needs the judge');
   const stage = (model: unknown) => ({ model: model ?? null, effort: options.effort ?? null });
   options.stageSettings = { review: stage(options.reviewModel), judge: stage(options.judgeModel) };
   return options as Options;

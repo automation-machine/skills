@@ -4,6 +4,7 @@
 {
   "id": "see the ID rule above",
   "lens": "see the lens rule above",
+  "check": "the ID of the check that led to the finding: one from your list of checks, such as I102, or an artifact check, such as documentation; null when none did",
   "type": "bug | maintainability | violation | scope | evidence-gap | drift | broken-premise | doc-conflict | question",
   "impact": "critical | high | medium | low",
   "origin": "introduced | pre-existing",

@@ -6,12 +6,14 @@ Review the change for **correctness, security and maintainability**. Another rev
 
 1. Read the diff, and each changed file in full in `head/`. Compare with `before/`.
 2. Find the callers and callees of what changed, in `head/`.
-3. For each changed function, look for an input, state or order of events that gives a wrong result. Consider conditions and defaults, boundaries, empty and very large input, repetition and concurrency.
-4. Follow failures: swallowed errors, partial state, retries that repeat effects, leaks, unbounded growth.
-5. Check what others rely on: public interfaces, serialized formats, configuration, migrations.
-6. Follow untrusted input to where it is used: injection, paths, deserialization, logs, missing authorization, secrets. Where data is encoded, normalized or used as an identity, look for two different inputs that give the same result.
-7. Use history where it helps (`git-ro -C base log -L`, `git-ro -C base blame`): is an earlier fix being undone?
-8. Apply `reference/maintainability.md` to changed code and tests, and `reference/artifact-checks.md` to the kinds of files that changed.
+3. Go through the checks below.
+4. Apply `reference/maintainability.md` to every maintainability check, and `reference/artifact-checks.md` to the kinds of files that changed.
+
+## Checks
+
+Each check has an ID. Give it as `check` in every finding that the check led to.
+
+{{CATALOG}}
 
 Do not report problems that the code makes impossible, performance without a plausible cost, or old problems that the change does not touch.
 

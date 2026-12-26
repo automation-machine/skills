@@ -1,7 +1,7 @@
 ---
 name: am-review-core
 metadata:
-  version: "2.4.0"
+  version: "2.5.0"
   category: Coding
 compatibility: Requires Node.js 24.12+, git, and a signed-in agent CLI (an up-to-date Claude Code, Codex CLI, GitHub Copilot CLI or OpenCode 2). Pull requests also need gh. Claude Code on Linux and WSL also needs bubblewrap and socat; on Windows it needs Git for Windows. Needs network access.
 description: The program behind the am review skills (am-pr-review, am-intent-review, am-code-review, am-judge). A library that those skills need installed beside them. Does nothing on its own, so do not use it for a review request; use one of those skills.

@@ -2,6 +2,16 @@
 
 What each version changes for those who use the skill. The first number goes up when something you have set up may stop working.
 
+## 2.5.0 (2026-12-26)
+
+- What each reviewer looks for is now a list of checks, one row with an ID each: `checks/intent.md` (17 checks, `I101` to `I403`) and `checks/code.md` (12 checks, `C101` to `C306`). The reviewers' prompts are built from these tables, so editing or deleting a row changes the review.
+- `--skip-check ID` (repeatable) and `PR_REVIEW_SKIP_CHECKS` leave checks out of one review. An unknown ID is an error.
+- A finding names the check that led to it. The report shows it beside the impact, as in `[medium, I402 drift]`, and `final.json` has it as `check`, with the active and skipped checks under `checks`.
+- The wording of the checks is that of the earlier prompts, divided into rows. The maintainability checks moved from `reference/maintainability.md` into the code review's table.
+- `--no-judge` is refused together with `--external`: a review given to be checked needs the judge.
+- am-judge takes the review file out of the arguments, so `/am-judge 123 report.md` works as the README shows.
+- With `--external`, `final.json` names the agent that converted that review, under `agents`.
+
 ## 2.4.0 (2026-12-26)
 
 - The program moved to a skill of its own, am-review-core, which the review skills need installed beside them. am-pr-review is now a few lines that start it, and does what it did. Install am-review-core too (`npx skills add automation-machine/skills -g --skill '*'` installs everything); a workflow must use the path `plugins/am/skills/am-review-core`.

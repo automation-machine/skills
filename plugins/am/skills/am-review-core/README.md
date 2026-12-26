@@ -116,6 +116,21 @@ flowchart TD
 The rules are in the [reviewer output contract](prompts/reviewer-output.md) (answer before asking), [finding format](prompts/finding-format.md) (the decision fields), [normalize](prompts/normalize.md) and [repair](prompts/repair.md) (keeping questions intact), the [judge prompt](prompts/judge.md) (answering the question before confirming it), `decisionErrors()` in `scripts/contract.mts` (validation) and `renderDecision()` in `scripts/report.mts` (report layout).
 
 
+## What is checked
+
+What each reviewer looks for is a list of checks, one row each, with an ID that is never reused:
+
+| Review | Checks | IDs |
+|---|---|---|
+| Intent | [`checks/intent.md`](checks/intent.md) | `I1xx` intent, `I2xx` architecture, `I3xx` evidence, `I4xx` documentation |
+| Code | [`checks/code.md`](checks/code.md) | `C1xx` correctness, `C2xx` security, `C3xx` maintainability |
+
+The reviewers' prompts are built from these tables, so the tables are what is checked: edit a row to change a check, and delete it to remove the check. `--skip-check ID` (repeatable) or `PR_REVIEW_SKIP_CHECKS` (comma-separated) leaves checks out of one review, and `final.json` lists the active and the skipped ones under `checks`.
+
+Each finding names the check that led to it: one from these tables, or an artifact check such as `documentation`. The report shows it beside the impact, as in `[medium, I402 drift]`, so that it can be seen which checks find real problems and which mostly find refuted ones. A finding from another tool's review, or from an agent's own code reviewer such as Claude's `/code-review`, names no check: those do not work from the tables.
+
+Besides these, the kinds of files that changed activate the [artifact checks](reference/artifact-checks.md), which each reviewer must account for.
+
 ## Install and run
 
 Install from the [marketplace](../../../../README.md#install) or with the skills CLI described there, or copy this folder and the skills you want into your personal skills directory and link them where each CLI looks for skills. From the repository root:
@@ -211,7 +226,6 @@ The headline answers one question, "Can be approved: yes" or "Can be approved: n
 | Medium-impact issues, possibly with nits | Can be approved: yes. Nonblocking issues remain. |
 | Only low-impact nits | Can be approved: yes. Only optional nits remain. |
 | No blocking issues | Can be approved: yes. No blocking issues found. |
-
 | Any yes above, with limitations | The same, followed by "Limitations apply; see below." |
 
 **One part alone.** `--only intent` or `--only code` runs one reviewer, and `--only external` none: only the judge, on the review given with `--external` (the am-judge skill). The headline then answers for that review and not for the change: "The intent review passed: yes. No blocking issues found. The code review was not run, so this does not say whether the change can be approved." The remarks are those of the table. `final.json` has `approvable: false`, and the review's own answer as `review_passed`.
@@ -265,9 +279,9 @@ A stage that exceeds `--timeout` is stopped together with the processes it start
 
 An agent call that fails temporarily (a rate limit, an overloaded service, a network error) is tried again after about 30 seconds and then after about 2 minutes. `--retries` sets the number of new attempts (default 2; 0 turns them off). `status.txt` shows each one, and `final.json` counts them under `retries`. These failures are not repeated, because waiting briefly does not help: a rejected sign-in, a used-up subscription or API quota, a prompt that is too long, a stage that exceeds `--timeout`, and any failure whose cause is not recognized.
 
-Use `--intent-agent`, `--code-agent`, `--judge-agent`, `--only`, `--no-judge`, `--parallel`, `--external`, `--rounds`, `--judge-batch`, `--retries`, `--max-parts`, `--include-generated`, `--timeout` and `--max-time` to select stages and bounds. `--timeout` (900 seconds) limits one agent call. `--max-time` (1800 seconds, `0` for none) limits all agent calls together, with their retries and waits, not counting preparation. A retry is not waited for when its wait would pass the limit. When the review's time is used up, running stages are stopped and the rest are not started: the report is incomplete, names the limit, and shows findings that were not judged as unverified. The limit is a safety net for runs that hang, not a target. On a change of 16 files, a review with DeepSeek at high effort through OpenCode took 14.5 minutes, with 7 minutes for the code review; reviews with Claude took 3.5 to 7.5 minutes. A different judge model is an experiment to measure, not a guarantee of independence.
+Use `--intent-agent`, `--code-agent`, `--judge-agent`, `--only`, `--no-judge`, `--skip-check`, `--parallel`, `--external`, `--rounds`, `--judge-batch`, `--retries`, `--max-parts`, `--include-generated`, `--timeout` and `--max-time` to select stages and bounds. `--timeout` (900 seconds) limits one agent call. `--max-time` (1800 seconds, `0` for none) limits all agent calls together, with their retries and waits, not counting preparation. A retry is not waited for when its wait would pass the limit. When the review's time is used up, running stages are stopped and the rest are not started: the report is incomplete, names the limit, and shows findings that were not judged as unverified. The limit is a safety net for runs that hang, not a target. On a change of 16 files, a review with DeepSeek at high effort through OpenCode took 14.5 minutes, with 7 minutes for the code review; reviews with Claude took 3.5 to 7.5 minutes. A different judge model is an experiment to measure, not a guarantee of independence.
 
-Environment defaults: `PR_REVIEW_AGENT`, `PR_REVIEW_CODE_REVIEW`, `PR_REVIEW_TIMEOUT`, `PR_REVIEW_MAX_TIME`, `PR_REVIEW_RETRIES`, `PR_REVIEW_JUDGE_BATCH`, `PR_REVIEW_WORKDIR`. Model overrides: `PR_REVIEW_CLAUDE_MODEL`, `PR_REVIEW_CODEX_MODEL`, `PR_REVIEW_COPILOT_MODEL`, `PR_REVIEW_OPENCODE_MODEL`. Effort overrides: `PR_REVIEW_CLAUDE_EFFORT`, `PR_REVIEW_CODEX_EFFORT`, `PR_REVIEW_COPILOT_EFFORT` (a lowercase level the CLI accepts, such as `medium`; passed as `--effort`, `model_reasoning_effort` and `--reasoning-effort`). Codex stages ignore user config, so set its model and effort here rather than in `~/.codex/config.toml`. OpenCode uses its own default model unless you name one as `provider/model#variant`, for example `openrouter/z-ai/glm-5.3#high`; the variant is the effort, so `--effort` has no effect there and the report says so. `final.json` records each CLI's model and effort. `PR_REVIEW_<CLI>_ARGS` replaces that CLI's permission arguments entirely but keeps the model and effort overrides; use only for a deliberately controlled adapter configuration. `--code-review auto` then uses the pipeline's prompt, because the agent's own reviewer may need permissions that yours leave out. Arguments may contain sensitive settings and are not recorded.
+Environment defaults: `PR_REVIEW_AGENT`, `PR_REVIEW_CODE_REVIEW`, `PR_REVIEW_TIMEOUT`, `PR_REVIEW_MAX_TIME`, `PR_REVIEW_RETRIES`, `PR_REVIEW_JUDGE_BATCH`, `PR_REVIEW_SKIP_CHECKS`, `PR_REVIEW_WORKDIR`. Model overrides: `PR_REVIEW_CLAUDE_MODEL`, `PR_REVIEW_CODEX_MODEL`, `PR_REVIEW_COPILOT_MODEL`, `PR_REVIEW_OPENCODE_MODEL`. Effort overrides: `PR_REVIEW_CLAUDE_EFFORT`, `PR_REVIEW_CODEX_EFFORT`, `PR_REVIEW_COPILOT_EFFORT` (a lowercase level the CLI accepts, such as `medium`; passed as `--effort`, `model_reasoning_effort` and `--reasoning-effort`). Codex stages ignore user config, so set its model and effort here rather than in `~/.codex/config.toml`. OpenCode uses its own default model unless you name one as `provider/model#variant`, for example `openrouter/z-ai/glm-5.3#high`; the variant is the effort, so `--effort` has no effect there and the report says so. `final.json` records each CLI's model and effort. `PR_REVIEW_<CLI>_ARGS` replaces that CLI's permission arguments entirely but keeps the model and effort overrides; use only for a deliberately controlled adapter configuration. `--code-review auto` then uses the pipeline's prompt, because the agent's own reviewer may need permissions that yours leave out. Arguments may contain sensitive settings and are not recorded.
 
 How strictly an agent is kept to reading depends on its CLI:
 

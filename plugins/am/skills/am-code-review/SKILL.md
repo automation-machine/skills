@@ -1,7 +1,7 @@
 ---
 name: am-code-review
 metadata:
-  version: "2.4.0"
+  version: "2.5.0"
   category: Coding
 compatibility: Requires the am-review-core skill installed beside this one, and everything that skill requires.
 description: Code review of a pull request or of local changes on its own, in a fresh agent process. Checks correctness, security and maintainability. No judge checks the findings and no intent review runs. Use when the user explicitly asks for /am-code-review or $am-code-review. With a PR number or URL it reviews that PR; without one it reviews the local working tree, including uncommitted changes, against the default branch.

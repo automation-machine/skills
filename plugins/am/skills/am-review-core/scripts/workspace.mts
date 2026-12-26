@@ -76,6 +76,8 @@ export class Workspace {
   label = '';
   snapshot = false;
   codeMode = '';
+  /** IDs of the checks that this review leaves out. */
+  skippedChecks: string[] = [];
   /** The code reviewer cannot say which files it read. */
   filesUnstated = false;
   versions: Record<string, string> = {};

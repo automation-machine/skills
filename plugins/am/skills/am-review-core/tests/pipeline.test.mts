@@ -133,7 +133,7 @@ test("when the review's time is used up, the report says so and shows what was n
   assert.match(final.incomplete_reasons[0], /^The review's time limit of 6s was reached/);
   assert.ok(final.findings.length && final.findings.every((f: Json) => f.status === 'uncertain' && f.judge_failed && f.disposition === 'noted'));
   assert.match(work.text('report.md'), /^\*\*Can be approved: no\. The review is incomplete\.\*\*$/m);
-  assert.match(work.text('report.md'), /\[critical, unverified\]/);
+  assert.match(work.text('report.md'), /\[critical, C101 wrong-result, unverified\]/);
   assert.equal((await review(['--max-time', '0'])).json('final.json').complete, true);
 });
 
@@ -169,6 +169,12 @@ test('one part alone answers for itself, and without a judge there is no answer'
   // The judge alone, on that report: no reviewer runs.
   const judged = await review(['--only', 'external', '--external', path.join(plain.dir, 'report.md')]), checked = judged.json('final.json');
   assert.deepEqual(Object.keys(checked.stages).filter(stage => !stage.startsWith('judge')), ['external']);
+  assert.ok(Object.keys(checked.stages).some(stage => stage.startsWith('judge-r1')) && checked.findings.length);
+  assert.ok(checked.findings.every((f: Json) => f.stage === 'external' && f.status !== 'unjudged'));
+  assert.deepEqual(Object.keys(checked.agents).sort(), ['external', 'judge']);
+  // The code review alone, without a judge.
+  const code = (await review(['--only', 'code', '--no-judge'])).json('final.json');
+  assert.deepEqual([Object.keys(code.stages), code.judged, code.review_passed], [['code'], false, null]);
   assert.match(headline(judged)!, /^The external review passed: (yes|no)\. .* The intent and code reviews were not run, /);
   assert.equal(typeof checked.review_passed, 'boolean');
 });
@@ -182,4 +188,5 @@ test('options that cannot work are refused before anything starts', async t => {
   assert.match(await refused(['--only', 'external']), /--only external needs the review to judge: --external FILE/);
   assert.match(await refused(['--no-judge']), /--no-judge needs --only intent or --only code/);
   assert.match(await refused(['--only', 'external', '--external', 'x', '--no-judge']), /--no-judge needs/);
+  assert.match(await refused(['--only', 'code', '--external', 'x', '--no-judge']), /--no-judge cannot be used with --external/);
 });

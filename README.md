@@ -20,7 +20,7 @@ Every skill name starts with `am-`, for Automation Machine, so that it cannot be
 - On Windows, [Git for Windows](https://git-scm.com/downloads/win), for its Bash
 - With Claude Code on Linux, `bubblewrap` and `socat` (`sudo apt-get install bubblewrap socat`). Without them the review still runs, but Claude cannot read Git history
 
-Nothing here is installed for you. WSL counts as a machine of its own and needs all of it too. To check an agent before the first review, run this in the installed skill's directory; it makes one short call:
+Nothing here is installed for you. WSL counts as a machine of its own and needs all of it too. To check an agent before the first review, run this in the installed am-review-core directory; it makes one short call:
 
 ```sh
 node scripts/pr_review.mts --check-agent claude

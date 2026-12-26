@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as agents from './agents.mts';
+import { REVIEWS, renderChecks } from './checks.mts';
 import { PIPELINE_FIELDS, extractJson, summarize, validationErrors, type Key } from './contract.mts';
 import { failureReason, finalErrors, firstErrorLine, isTemporary } from './failures.mts';
 import { Stopped, Timeout, pause } from './processes.mts';
@@ -88,6 +89,8 @@ export class Runner {
   prompt(agent: string, template: string, stage: string, input?: string, part = 0): string {
     const { ws } = this;
     let body = put(this.#fragment(template), 'INPUT', input ? posix(input) : '(none)');
+    const review = REVIEWS.find(name => template === `${name}-reviewer.md`);
+    if (review) body = put(body, 'CATALOG', renderChecks(review, ws.skippedChecks));
     if (body.includes('{{OUTPUT_CONTRACT}}')) {
       // Reviewers get the exact finding format and the activated check IDs in the prompt itself.
       const checks = (part ? ws.parts[part - 1]!.checks : ws.context.checks ?? []).map(c => `\`${c}\``).join(', ') || '(none activated)';

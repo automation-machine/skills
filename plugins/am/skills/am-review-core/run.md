@@ -20,6 +20,7 @@ Arguments: `$ARGUMENTS`. If that appears literally as `$ARGUMENTS`, take them fr
 | Another local branch | `--head <branch>` |
 | A GitHub pull request | `<number>` or the PR URL |
 | Another agent for one stage | `--intent-agent`, `--code-agent` or `--judge-agent <name>` |
+| Leave one check out, such as `I402` | `--skip-check <ID>` (repeatable; the IDs are in `<core-dir>/checks/`) |
 | Check another review's findings | `--external <file with that review>` |
 | The pipeline's own code reviewer instead of Claude's `/code-review` | `--code-review own` |
 | Fewer or more code reviewers for a very large change | `--max-parts <n>` (default 8; each one costs a full code review) |

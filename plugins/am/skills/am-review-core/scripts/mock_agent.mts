@@ -45,7 +45,9 @@ function answer(file: string): number {
   };
   const reply = (value: Json): number => say(`Mock agent answer.\n\n\`\`\`json\n${json(value)}\n\`\`\``);
   const finding = (id: string, lens: string, type: string, impact: string, claim: string, extra: Json = {}): Json => {
-    const f: Json = { id, lens, type, impact, origin: 'introduced', file: files()[0] ?? null, line_start: 1, line_end: 3, claim,
+    const check = ({ scope: 'I102', violation: 'I201', 'broken-premise': 'I202', 'doc-conflict': 'I203', question: 'I104',
+      'evidence-gap': 'I301', drift: 'I402', bug: 'C101', maintainability: 'C302' } as Record<string, string>)[type] ?? null;
+    const f: Json = { id, lens, check, type, impact, origin: 'introduced', file: files()[0] ?? null, line_start: 1, line_end: 3, claim,
       evidence: 'Mock evidence.', source: { path: null, section: null, kind: 'none', status: 'none' }, needs_decision: false,
       resolution: 'Mock resolution.', ...extra };
     if (f.needs_decision || ['broken-premise', 'doc-conflict', 'question'].includes(f.type)) f.decision ??= DECISION;

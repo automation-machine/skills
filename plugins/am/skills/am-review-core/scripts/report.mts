@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as agents from './agents.mts';
+import { catalog, checkLabel } from './checks.mts';
 import { isObject } from './contract.mts';
 import { DISPOSITIONS, deduplicate, disposition, location, reportOrder, type Disposition, type Finding } from './findings.mts';
 import type { Options } from './options.mts';
@@ -84,6 +85,7 @@ export function renderDecision(f: Json, labels: string[]): string {
 
 export function renderFinding(f: Json): string {
   const labels: string[] = [f.impact];
+  if (checkLabel(f.check)) labels.push(checkLabel(f.check));
   if (f.status !== 'confirmed') labels.push('unverified');
   if (f.origin === 'pre-existing') labels.push('pre-existing');
   if (f.disposition === 'decision-needed') return renderDecision(f, [...labels, f.type.replaceAll('-', ' ')]);
@@ -293,6 +295,7 @@ export function synthesize(runner: Runner, options: Options, reviewers: Record<s
     configured_models: Object.fromEntries(settings.map(s => [s.name, s.model || 'CLI default'])),
     configured_effort: Object.fromEntries(settings.map(s => [s.name, s.effort || 'CLI default'])),
     observed_models: observedModels(ws), cost: null, report_sha256: createHash('sha256').update(fs.readFileSync(report)).digest('hex'),
+    checks: { active: catalog().map(c => c.id).filter(id => !ws.skippedChecks.includes(id)), skipped: ws.skippedChecks },
     pr: ws.pr, judged: !options.noJudge, mode: options.only ? 'single reviewer' : options.parallel ? 'parallel' : 'intent-first',
     intent_gate: findings.filter(f => f.gated).map(f => f.uid),
     agents: reviewers, code_review: ws.codeMode, cli_versions: ws.versions, rounds: options.rounds,
