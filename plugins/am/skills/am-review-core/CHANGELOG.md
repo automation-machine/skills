@@ -1,6 +1,13 @@
-# Changelog of am-pr-review
+# Changelog of the am review skills
 
 What each version changes for those who use the skill. The first number goes up when something you have set up may stop working.
+
+## 2.4.0 (2026-12-26)
+
+- The program moved to a skill of its own, am-review-core, which the review skills need installed beside them. am-pr-review is now a few lines that start it, and does what it did. Install am-review-core too (`npx skills add automation-machine/skills -g --skill '*'` installs everything); a workflow must use the path `plugins/am/skills/am-review-core`.
+- am-intent-review and am-code-review no longer need am-pr-review, and run without a judge: the report lists the findings as not verified and gives no answer. `--no-judge` is the option behind it.
+- New skill am-judge: checks the findings of a review that already exists, such as the report of one of those two, or another tool's review. `--only external --external FILE` is the option behind it.
+- Fixed in the README: the row about limitations is part of the headline table again, and the workflow instructions name the first version that has the script at the path the example uses.
 
 ## 2.3.0 (2026-12-26)
 

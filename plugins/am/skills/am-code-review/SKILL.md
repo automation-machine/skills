@@ -1,25 +1,22 @@
 ---
 name: am-code-review
 metadata:
-  version: "2.3.0"
+  version: "2.4.0"
   category: Coding
-compatibility: Requires the am-pr-review skill installed beside this one, and everything that skill requires.
-description: Code review of a pull request or of local changes on its own. Checks correctness, security, tests, documentation and maintainability. A blinded judge checks every finding. Runs no intent review. Use when the user explicitly asks for /am-code-review or $am-code-review. With a PR number or URL it reviews that PR; without one it reviews the local working tree, including uncommitted changes, against the default branch.
+compatibility: Requires the am-review-core skill installed beside this one, and everything that skill requires.
+description: Code review of a pull request or of local changes on its own, in a fresh agent process. Checks correctness, security and maintainability. No judge checks the findings and no intent review runs. Use when the user explicitly asks for /am-code-review or $am-code-review. With a PR number or URL it reviews that PR; without one it reviews the local working tree, including uncommitted changes, against the default branch.
 ---
 
 # /am-code-review
 
-This skill is the code review of am-pr-review, run on its own: correctness, security, tests, documentation and maintainability. The judge, the rebuttal round and the stage that settles open questions run as in a full review. The intent review does not run.
+The code review on its own: correctness, security and maintainability, in a new agent process. No judge runs, and no intent review.
 
-It has no program of its own. It starts the one in the am-pr-review skill, which must be installed beside this one.
+This skill has no program of its own. The program, and how to run it and present its result, are in the am-review-core skill, which must be installed beside this one.
 
-1. Find `../am-pr-review/SKILL.md`, relative to the directory containing this file. If it is not there, tell the user to install am-pr-review the same way as this skill (`npx skills add automation-machine/skills --skill am-pr-review`, with `-g` for a user install), and stop.
-2. Read that file and follow all of it: keeping the review independent, running it, presenting the result and posting. Its `<skill-dir>` is the am-pr-review directory, not this one.
-3. Add `--only code` to the arguments. Leave out arguments that belong to the intent review.
+1. Find `../am-review-core/run.md`, relative to the directory containing this file. If it is not there, tell the user to install am-review-core the same way as this skill (`npx skills add automation-machine/skills --skill am-review-core`, with `-g` for a user install), and stop.
+2. Read that file and follow all of it.
+3. Add `--only code --no-judge` to the arguments. If the user asks for the findings to be verified too, leave out `--no-judge`.
 
-## What is different in the result
+The findings of this review are not verified, and the report says so. am-judge checks such a report afterwards, and am-pr-review runs both reviews with the judge.
 
-- The headline answers for this review alone: "The code review passed: yes" or "no", with the remark. It says that the intent review was not run. Present it like that, and do not turn it into an answer to whether the change can be approved.
-- `final.json` has `review_passed` for this review. Its `approvable` is always false, because one review alone does not approve a change.
-
-Do not do the code review yourself when am-pr-review is missing or cannot run, unless the user asks; then say clearly that it is not the pipeline's review.
+Do not do the review yourself when am-review-core is missing or cannot run, unless the user asks; then say clearly that it is not this skill's review.

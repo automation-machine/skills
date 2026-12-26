@@ -1,0 +1,10 @@
+policy:
+  allow_implicit_invocation: false
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+interface:
+  display_name: am judge
+  short_description: Checks the findings of a review that already exists, of a pull request or of local changes. Use when the user explicitly asks for /am-judge or $am-judge.

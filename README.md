@@ -4,11 +4,13 @@ Agent skills from Automation Machine, in the [Agent Skills](https://agentskills.
 
 | Skill | What it does |
 |---|---|
-| [am-pr-review](plugins/am/skills/am-pr-review/README.md) ([changelog](plugins/am/skills/am-pr-review/CHANGELOG.md)) | Intent-aware review of a pull request or of local changes, in any Git repository |
-| [am-intent-review](plugins/am/skills/am-intent-review/SKILL.md) | Only the intent review: does the change do what it claims, within its scope and the accepted decisions and rules? Needs am-pr-review |
-| [am-code-review](plugins/am/skills/am-code-review/SKILL.md) | Only the code review. Needs am-pr-review |
+| am-pr-review | The full review of a pull request or of local changes: intent review, code review and a judge that checks every finding. Answers whether the change can be approved |
+| am-intent-review | Only the intent review: does the change do what it claims, within its scope and the accepted decisions and rules? Findings are not verified |
+| am-code-review | Only the code review: correctness, security and maintainability. Findings are not verified |
+| am-judge | Checks the findings of a review that already exists, from one of the two above or from another tool |
+| am-review-core | The program that the four skills above start. A library: install it with them, and do not use it on its own |
 
-Every skill name starts with `am-`, for Automation Machine, so that it cannot be mistaken for an agent's own skill of a similar name.
+Every skill name starts with `am-`, for Automation Machine, so that it cannot be mistaken for an agent's own skill of a similar name. The design and every option are in the [am-review-core README](plugins/am/skills/am-review-core/README.md) ([changelog](plugins/am/skills/am-review-core/CHANGELOG.md)).
 
 ## Requirements
 
@@ -51,12 +53,11 @@ Update the marketplace with `codex plugin marketplace upgrade automation-machine
 The [skills CLI](https://github.com/vercel-labs/skills) (needs Node.js) installs one or more of the skills for Claude Code, Codex, Copilot CLI, OpenCode and other agents at once:
 
 ```sh
-npx skills add automation-machine/skills -g                        # choose from a list
-npx skills add automation-machine/skills -g --skill '*'            # all of them
-npx skills add automation-machine/skills -g --skill am-pr-review  # one
+npx skills add automation-machine/skills -g --skill '*'                                # all of them
+npx skills add automation-machine/skills -g --skill am-intent-review am-review-core   # one, with the program
 ```
 
-`-g` installs for your user instead of the current project. Prefer it: a skill kept inside the repository under review can be changed by the pull request it reviews. am-intent-review and am-code-review work only with am-pr-review installed beside them. Update with `npx skills update -g`, and remove with `npx skills remove -g <name>`.
+`-g` installs for your user instead of the current project. Prefer it: a skill kept inside the repository under review can be changed by the pull request it reviews. Every review skill needs am-review-core installed beside it. The skills format has no dependencies, so the installer does not add it for you; a skill that misses it says so. Update with `npx skills update -g`, and remove with `npx skills remove -g <name>`.
 
 ## Use
 
@@ -67,9 +68,10 @@ Start a new session in the repository you want to review, then invoke `/am-pr-re
 | Your local changes | `/am-pr-review` |
 | A pull request | `/am-pr-review 123` |
 | Against a specific base branch | `/am-pr-review --base develop` |
-| Only the intent, or only the code | `/am-intent-review 123` or `/am-code-review 123` |
+| Only the intent, or only the code, without a judge | `/am-intent-review 123` or `/am-code-review 123` |
+| Check a review you already have | `/am-judge 123 report.md` |
 
-The base branch is detected from the remote's default branch, `main` or `master`. Pass `--base` when yours is named differently and there is no remote. All options are in the [am-pr-review README](plugins/am/skills/am-pr-review/README.md).
+The base branch is detected from the remote's default branch, `main` or `master`. Pass `--base` when yours is named differently and there is no remote. All options are in the [am-review-core README](plugins/am/skills/am-review-core/README.md).
 
 ## License
 

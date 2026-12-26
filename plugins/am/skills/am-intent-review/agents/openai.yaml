@@ -7,4 +7,4 @@ policy:
   - atlas
 interface:
   display_name: am intent review
-  short_description: Intent review of a pull request or of local changes on its own, with a blinded judge. Use when the user explicitly asks for /am-intent-review or $am-intent-review.
+  short_description: Intent review of a pull request or of local changes on its own, in a fresh agent process. Use when the user explicitly asks for /am-intent-review or $am-intent-review.

@@ -121,8 +121,15 @@ export function approvalRecommendation(groups: Groups, incomplete: string[], onl
   if (incomplete.length && !remark.startsWith('The review is incomplete')) remark = `The review is incomplete. ${remark}`;
   else if (limitations.length && passed) remark += ' Limitations apply; see below.';
   if (!only) return `Can be approved: ${passed ? 'yes' : 'no'}. ${remark}`;
-  return `The ${only} review passed: ${passed ? 'yes' : 'no'}. ${remark} The ${only === 'intent' ? 'code' : 'intent'} review was not run, ` +
+  const others = only === 'intent' ? 'The code review was' : only === 'code' ? 'The intent review was' : 'The intent and code reviews were';
+  return `The ${only} review passed: ${passed ? 'yes' : 'no'}. ${remark} ${others} not run, ` +
     'so this does not say whether the change can be approved.';
+}
+
+/** The headline of a review whose findings no judge has checked: a count, and no answer. */
+export function unjudgedHeadline(count: number, incomplete: string[], only?: string): string {
+  return `${incomplete.length ? 'The review is incomplete. ' : ''}The ${only} review found ${count} finding${count === 1 ? '' : 's'}, not verified: ` +
+    'no judge has checked them, so some may be wrong, and this does not say whether the change can be approved.';
 }
 
 /**
@@ -144,6 +151,7 @@ export function approval(groups: Groups, incomplete: string[], only?: string): {
   return yes(groups.optional.length ? 'Only optional nits remain.' : 'No blocking issues found.');
 }
 
+const UNJUDGED = 'Findings (not verified)';
 const HEADINGS: Record<Disposition, string> = { 'decision-needed': 'Questions for the author (answer before merge)', blocking: 'Must fix',
   'should-fix': 'Should fix (nonblocking)', optional: 'Nits (optional, nonblocking)', noted: 'Notes (unverified or pre-existing)',
   settled: 'Questions settled from the available information (no change needed)' };
@@ -152,15 +160,17 @@ const COUNTED: [Disposition, one: string, more: string][] = [['blocking', 'block
   ['optional', 'nit', 'nits'], ['noted', 'note', 'notes'], ['settled', 'settled question', 'settled questions']];
 
 export function renderReport(title: string, head: string, groups: Groups, incomplete: string[], limitations: string[], only?: string,
-  context: string[] = [], filesRead = ''): string {
+  context: string[] = [], filesRead = '', judged = true): string {
   const total = DISPOSITIONS.reduce((sum, d) => sum + groups[d].length, 0);
   const breakdown = COUNTED.filter(([d]) => groups[d].length)
     .map(([d, one, more]) => `${groups[d].length} ${groups[d].length === 1 ? one : more}`).join(', ');
-  const out = [`# Review: ${title}`, '', `**${approvalRecommendation(groups, incomplete, only, limitations)}**`, '',
-    `${total} ${total === 1 ? 'finding' : 'findings'}${breakdown && ': ' + breakdown}.`, ''];
+  const out = [`# Review: ${title}`, ''];
+  if (judged) out.push(`**${approvalRecommendation(groups, incomplete, only, limitations)}**`, '',
+    `${total} ${total === 1 ? 'finding' : 'findings'}${breakdown && ': ' + breakdown}.`, '');
+  else out.push(`**${unjudgedHeadline(total, incomplete, only)}**`, '');
   for (const d of DISPOSITIONS) {
     const items = groups[d], shown = d === 'optional' ? items.slice(0, MAX_OPTIONAL) : items;
-    if (items.length) out.push(`## ${HEADINGS[d]}`, '', ...shown.map(renderFinding));
+    if (items.length) out.push(`## ${judged ? HEADINGS[d] : UNJUDGED}`, '', ...shown.map(renderFinding));
     if (shown.length < items.length) out.push(`${items.length - shown.length} further nits retained in final.json.`, '');
   }
   for (const [heading, items] of [['Limitations', limitations], ['Review context', context]] as const) {
@@ -268,7 +278,7 @@ export function synthesize(runner: Runner, options: Options, reviewers: Record<s
   const limitations = [...ws.incomplete, ...gaps];
   const context = ws.warnings.filter(w => !w.startsWith('Merged PR:') && !w.includes('answer broke the output format'));
   const report = write(path.join(ws.dir, 'report.md'), renderReport(ws.title, ws.headSha, groups, ws.incomplete, limitations, options.only,
-    context, read && `Changed files read, as stated by each reviewer: ${read}.`));
+    context, read && `Changed files read, as stated by each reviewer: ${read}.`, !options.noJudge));
   const settings = sorted(new Set(Object.values(reviewers))).filter(name => name !== 'mock')
     .map(name => ({ name, ...agents.tuning(agents.load(name)) }));
   write(path.join(ws.dir, 'final.json'), json({
@@ -283,12 +293,14 @@ export function synthesize(runner: Runner, options: Options, reviewers: Record<s
     configured_models: Object.fromEntries(settings.map(s => [s.name, s.model || 'CLI default'])),
     configured_effort: Object.fromEntries(settings.map(s => [s.name, s.effort || 'CLI default'])),
     observed_models: observedModels(ws), cost: null, report_sha256: createHash('sha256').update(fs.readFileSync(report)).digest('hex'),
-    pr: ws.pr, mode: options.only ? 'single reviewer' : options.parallel ? 'parallel' : 'intent-first',
+    pr: ws.pr, judged: !options.noJudge, mode: options.only ? 'single reviewer' : options.parallel ? 'parallel' : 'intent-first',
     intent_gate: findings.filter(f => f.gated).map(f => f.uid),
     agents: reviewers, code_review: ws.codeMode, cli_versions: ws.versions, rounds: options.rounds,
-    approval_recommendation: approvalRecommendation(groups, ws.incomplete, options.only, limitations),
-    approvable: approval(groups, ws.incomplete, options.only).approvable,
-    review_passed: approval(groups, ws.incomplete, options.only).passed,
+    approval_recommendation: options.noJudge ? unjudgedHeadline(surviving.length, ws.incomplete, options.only)
+      : approvalRecommendation(groups, ws.incomplete, options.only, limitations),
+    approvable: !options.noJudge && approval(groups, ws.incomplete, options.only).approvable,
+    // Whether what was reviewed passed; null when no judge checked the findings.
+    review_passed: options.noJudge ? null : approval(groups, ws.incomplete, options.only).passed,
     finding_counts: Object.fromEntries(DISPOSITIONS.map(d => [d, groups[d].length])),
     warnings: ws.warnings, events: runner.events, results, findings,
   }));

@@ -1,4 +1,6 @@
-# pr-review
+# am-review-core
+
+The program behind the am review skills: am-pr-review (the full review), am-intent-review, am-code-review and am-judge. Each of those is a few lines that send the agent to [`run.md`](run.md) here with its own arguments; this document describes the full review, and the others are parts of it.
 
 Intent-aware, static review of pull requests and local changes. Works with Claude Code, Codex CLI, GitHub Copilot CLI, OpenCode 2 and [agents you add](#add-an-agent).
 
@@ -116,14 +118,14 @@ The rules are in the [reviewer output contract](prompts/reviewer-output.md) (ans
 
 ## Install and run
 
-Install from the [marketplace](../../../../README.md#install) or with the skills CLI described there, or copy this folder into your personal skills directory and link it where each CLI looks for skills. From the repository root:
+Install from the [marketplace](../../../../README.md#install) or with the skills CLI described there, or copy this folder and the skills you want into your personal skills directory and link them where each CLI looks for skills. From the repository root:
 
 ```sh
-cp -r plugins/am/skills/am-pr-review ~/.agents/skills/am-pr-review   # Codex reads ~/.agents/skills
-ln -s ~/.agents/skills/am-pr-review ~/.claude/skills/am-pr-review           # Claude Code
+cp -r plugins/am/skills/am-* ~/.agents/skills/                    # Codex reads ~/.agents/skills
+for s in ~/.agents/skills/am-*; do ln -s "$s" ~/.claude/skills/; done   # Claude Code
 ```
 
-The skill lives in your personal directory, not in the repository under review, so a pull request cannot change the reviewer's own instructions. Below, `<skill-dir>` is the installed directory, for example `~/.agents/skills/am-pr-review`. A plugin install puts it under the CLI's plugin cache instead. Start a new CLI session if the skill is not discovered.
+The skills live in your personal directory, not in the repository under review, so a pull request cannot change the reviewer's own instructions. Below, `<skill-dir>` is the installed directory, for example `~/.agents/skills/am-review-core`. A plugin install puts it under the CLI's plugin cache instead. Start a new CLI session if the skill is not discovered.
 
 ```sh
 node <skill-dir>/scripts/pr_review.mts --help
@@ -210,8 +212,11 @@ The headline answers one question, "Can be approved: yes" or "Can be approved: n
 | Only low-impact nits | Can be approved: yes. Only optional nits remain. |
 | No blocking issues | Can be approved: yes. No blocking issues found. |
 
-With one reviewer alone (`--only intent` or `--only code`, which is what the am-intent-review and am-code-review skills run), the headline answers for that review and not for the change: "The intent review passed: yes. No blocking issues found. The code review was not run, so this does not say whether the change can be approved." The remarks are those of the table. `final.json` then has `approvable: false`, and the review's own answer as `review_passed`.
 | Any yes above, with limitations | The same, followed by "Limitations apply; see below." |
+
+**One part alone.** `--only intent` or `--only code` runs one reviewer, and `--only external` none: only the judge, on the review given with `--external` (the am-judge skill). The headline then answers for that review and not for the change: "The intent review passed: yes. No blocking issues found. The code review was not run, so this does not say whether the change can be approved." The remarks are those of the table. `final.json` has `approvable: false`, and the review's own answer as `review_passed`.
+
+**Without a judge.** `--no-judge`, with `--only intent` or `--only code`, stops after the reviewer; this is what the am-intent-review and am-code-review skills run. Nothing has checked the findings, so the report lists them under "Findings (not verified)" and gives no answer: "The intent review found 3 findings, not verified: no judge has checked them, so some may be wrong, and this does not say whether the change can be approved." `final.json` has `judged: false` and `review_passed: null`. To have them checked, give the report to the judge (`--only external --external report.md`), or run the full review.
 
 A confirmed question or decision does not go straight to the author. The settle stage, one fresh agent with the judge's model, first looks for the answer in the available information: accepted decisions and specifications, repository rules, the description, the code and its history. The reviewer's recommendation counts only when that evidence supports it. A settled question that requires a change becomes an ordinary finding with the answer and its evidence, and blocks or not by its impact. One that needs no change is listed as settled and does not hold approval. Only a question that the available information cannot answer, or a choice that belongs to the people responsible, is passed to the author with the missing information named, and then the answer is no. A failed settle stage leaves its questions with the author and the review incomplete.
 
@@ -260,7 +265,7 @@ A stage that exceeds `--timeout` is stopped together with the processes it start
 
 An agent call that fails temporarily (a rate limit, an overloaded service, a network error) is tried again after about 30 seconds and then after about 2 minutes. `--retries` sets the number of new attempts (default 2; 0 turns them off). `status.txt` shows each one, and `final.json` counts them under `retries`. These failures are not repeated, because waiting briefly does not help: a rejected sign-in, a used-up subscription or API quota, a prompt that is too long, a stage that exceeds `--timeout`, and any failure whose cause is not recognized.
 
-Use `--intent-agent`, `--code-agent`, `--judge-agent`, `--only`, `--parallel`, `--external`, `--rounds`, `--judge-batch`, `--retries`, `--max-parts`, `--include-generated`, `--timeout` and `--max-time` to select stages and bounds. `--timeout` (900 seconds) limits one agent call. `--max-time` (1800 seconds, `0` for none) limits all agent calls together, with their retries and waits, not counting preparation. A retry is not waited for when its wait would pass the limit. When the review's time is used up, running stages are stopped and the rest are not started: the report is incomplete, names the limit, and shows findings that were not judged as unverified. The limit is a safety net for runs that hang, not a target. On a change of 16 files, a review with DeepSeek at high effort through OpenCode took 14.5 minutes, with 7 minutes for the code review; reviews with Claude took 3.5 to 7.5 minutes. A different judge model is an experiment to measure, not a guarantee of independence.
+Use `--intent-agent`, `--code-agent`, `--judge-agent`, `--only`, `--no-judge`, `--parallel`, `--external`, `--rounds`, `--judge-batch`, `--retries`, `--max-parts`, `--include-generated`, `--timeout` and `--max-time` to select stages and bounds. `--timeout` (900 seconds) limits one agent call. `--max-time` (1800 seconds, `0` for none) limits all agent calls together, with their retries and waits, not counting preparation. A retry is not waited for when its wait would pass the limit. When the review's time is used up, running stages are stopped and the rest are not started: the report is incomplete, names the limit, and shows findings that were not judged as unverified. The limit is a safety net for runs that hang, not a target. On a change of 16 files, a review with DeepSeek at high effort through OpenCode took 14.5 minutes, with 7 minutes for the code review; reviews with Claude took 3.5 to 7.5 minutes. A different judge model is an experiment to measure, not a guarantee of independence.
 
 Environment defaults: `PR_REVIEW_AGENT`, `PR_REVIEW_CODE_REVIEW`, `PR_REVIEW_TIMEOUT`, `PR_REVIEW_MAX_TIME`, `PR_REVIEW_RETRIES`, `PR_REVIEW_JUDGE_BATCH`, `PR_REVIEW_WORKDIR`. Model overrides: `PR_REVIEW_CLAUDE_MODEL`, `PR_REVIEW_CODEX_MODEL`, `PR_REVIEW_COPILOT_MODEL`, `PR_REVIEW_OPENCODE_MODEL`. Effort overrides: `PR_REVIEW_CLAUDE_EFFORT`, `PR_REVIEW_CODEX_EFFORT`, `PR_REVIEW_COPILOT_EFFORT` (a lowercase level the CLI accepts, such as `medium`; passed as `--effort`, `model_reasoning_effort` and `--reasoning-effort`). Codex stages ignore user config, so set its model and effort here rather than in `~/.codex/config.toml`. OpenCode uses its own default model unless you name one as `provider/model#variant`, for example `openrouter/z-ai/glm-5.3#high`; the variant is the effort, so `--effort` has no effect there and the report says so. `final.json` records each CLI's model and effort. `PR_REVIEW_<CLI>_ARGS` replaces that CLI's permission arguments entirely but keeps the model and effort overrides; use only for a deliberately controlled adapter configuration. `--code-review auto` then uses the pipeline's prompt, because the agent's own reviewer may need permissions that yours leave out. Arguments may contain sensitive settings and are not recorded.
 
@@ -363,7 +368,7 @@ On an [MXC-compatible Windows host](https://learn.chatgpt.com/docs/windows/windo
 $previousReviewArgs = $env:PR_REVIEW_CODEX_ARGS
 try {
     $env:PR_REVIEW_CODEX_ARGS = '--ignore-user-config --ignore-rules --ephemeral -c sandbox_mode="read-only" -c windows.sandbox="mxc" -c approval_policy="never"'
-    node "$HOME/.agents/skills/am-pr-review/scripts/pr_review.mts" 294 --agent codex
+    node "$HOME/.agents/skills/am-review-core/scripts/pr_review.mts" 294 --agent codex
 } finally {
     $env:PR_REVIEW_CODEX_ARGS = $previousReviewArgs
 }
@@ -379,7 +384,7 @@ The pipeline can review a PR in CI. This workflow starts when someone adds the l
 
 1. Run `claude setup-token` on your own machine and save the token, on one line without spaces, as the repository secret `CLAUDE_CODE_OAUTH_TOKEN`. Reviews then use your Claude subscription and count toward its usage limits. For an API key or another agent, see [Sign-in for each agent](#sign-in-for-each-agent).
 2. Create the label `pr-review`.
-3. Save the workflow as `.github/workflows/pr-review.yml` on the default branch. Replace `<commit SHA>` with a full commit SHA of this repository that has skill version 2.0.0 or later.
+3. Save the workflow as `.github/workflows/pr-review.yml` on the default branch. Replace `<commit SHA>` with a full commit SHA of this repository that has skill version 2.4.0 or later; before that the script was at another path.
 
 ```yaml
 name: PR review
@@ -448,7 +453,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           code=0
-          node ../skill/plugins/am/skills/am-pr-review/scripts/pr_review.mts "$PR" \
+          node ../skill/plugins/am/skills/am-review-core/scripts/pr_review.mts "$PR" \
             --agent claude --no-auto-context --workdir "$RUNNER_TEMP/pr-review" || code=$?
           cat "$RUNNER_TEMP"/pr-review/*/report.md >> "$GITHUB_STEP_SUMMARY" || true
           if [[ $code == 2 ]]; then

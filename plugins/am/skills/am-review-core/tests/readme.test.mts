@@ -1,5 +1,6 @@
 // The README's Mermaid flows must match the code. When one of these fails, update the diagram or the code so that they agree.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SKILL_DIR } from '../scripts/agents.mts';
@@ -116,16 +117,25 @@ test('every option in a flow exists', () => {
   assert.ok(known.find(f => f.name === 'code-review')!.choices!.includes('builtin'));
 });
 
-test('the skills for one review start this program with an option it has, and carry its version', () => {
-  const skill = (name: string) => read(path.join(SKILL_DIR, '..', name, 'SKILL.md'));
+// The review skills beside this one are only instructions. When they are installed too, they must fit this program.
+test('the review skills start this program with options it has, and carry its version', t => {
+  const file = (name: string) => path.join(SKILL_DIR, '..', name, 'SKILL.md');
   const version = (text: string) => /^  version: "(.+)"$/m.exec(text)![1];
-  const choices = flags({}).find(f => f.name === 'only')!.choices!;
-  for (const only of ['intent', 'code']) {
-    const text = skill(`am-${only}-review`);
-    assert.ok(choices.includes(only));
-    assert.match(text, new RegExp(`^name: am-${only}-review$`, 'm'));
-    assert.ok(text.includes(`\`--only ${only}\``) && text.includes('../am-pr-review/SKILL.md'));
-    assert.equal(version(text), version(skill('am-pr-review')));
-    assert.ok(text.includes(`The ${only} review passed: yes`));
+  const skills: Record<string, string[]> = { 'am-pr-review': [], 'am-intent-review': ['--only intent', '--no-judge'],
+    'am-code-review': ['--only code', '--no-judge'], 'am-judge': ['--only external', '--external'] };
+  if (!Object.keys(skills).every(name => fs.existsSync(file(name)))) return t.skip('installed without the review skills');
+  const known = flags({});
+  for (const [name, options] of Object.entries(skills)) {
+    const text = read(file(name));
+    assert.match(text, new RegExp(`^name: ${name}$`, 'm'));
+    assert.ok(text.includes('../am-review-core/run.md'), name);
+    assert.equal(version(text), version(read(path.join(SKILL_DIR, 'SKILL.md'))), name);
+    assert.deepEqual([...new Set(text.match(/--[a-z][a-z-]+/g) ?? [])].filter(o => !['--skill'].includes(o)).sort(),
+      [...new Set(options.map(o => o.split(' ')[0]!))].sort(), name);
+    for (const option of options) {
+      const [flag, value] = option.split(' '), found = known.find(f => `--${f.name}` === flag);
+      assert.ok(found && text.includes(option) && (!value || found.choices!.includes(value)), option);
+    }
   }
+  assert.ok(fs.existsSync(path.join(SKILL_DIR, 'run.md')));
 });

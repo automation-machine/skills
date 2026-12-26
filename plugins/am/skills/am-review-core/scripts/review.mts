@@ -112,8 +112,9 @@ function resolveAgent(name: string): string {
 /** Report a wrong or missing agent now, not after minutes of preparation and review. */
 function checkAgents(options: Options): void {
   options.agent = resolveAgent(options.agent);
-  if (options.only === 'intent') options.codeAgent = undefined; // an agent that is not used need not be there
-  if (options.only === 'code') options.intentAgent = undefined;
+  if (options.only && options.only !== 'code') options.codeAgent = undefined; // an agent that is not used need not be there
+  if (options.only && options.only !== 'intent') options.intentAgent = undefined;
+  if (options.noJudge) options.judgeAgent = undefined;
   for (const name of new Set([options.agent, options.intentAgent, options.codeAgent, options.judgeAgent])) {
     if (!name) continue;
     agents.tuning(agents.load(name), 'review');
@@ -134,9 +135,10 @@ async function review(ws: Workspace, options: Options): Promise<number> {
   warn(ws.warnings);
 
   const reviewers: Record<string, string> = {};
-  if (options.only !== 'code') reviewers.intent = options.intentAgent || options.agent;
-  if (options.only !== 'intent') reviewers.code = options.codeAgent || options.agent;
-  const judging = options.judgeAgent || options.agent, used = sorted(new Set([...Object.values(reviewers), judging]));
+  if (!options.only || options.only === 'intent') reviewers.intent = options.intentAgent || options.agent;
+  if (!options.only || options.only === 'code') reviewers.code = options.codeAgent || options.agent;
+  const judging = options.judgeAgent || options.agent;
+  const used = sorted(new Set([...Object.values(reviewers), ...options.noJudge ? [] : [judging], ...options.external ? [options.agent] : []]));
   ws.versions = await cliVersions(used);
   const notes = used.flatMap(agents.notes);
   ws.warnings.push(...notes);
@@ -185,18 +187,20 @@ async function review(ws: Workspace, options: Options): Promise<number> {
   for (const [i, [stage]] of running.entries()) collect(stage, answers[i]!);
   runner.status(`collected ${findings.length} candidate finding(s)`);
 
-  await judge(runner, judging, findings.filter(f => f.status === 'unjudged'), 1, batch);
-  if (options.rounds === 2) {
-    const again = await rebuttal(runner, reviewers, findings);
-    if (again.length) await judge(runner, judging, again, 2, batch);
+  if (!options.noJudge) {
+    await judge(runner, judging, findings.filter(f => f.status === 'unjudged'), 1, batch);
+    if (options.rounds === 2) {
+      const again = await rebuttal(runner, reviewers, findings);
+      if (again.length) await judge(runner, judging, again, 2, batch);
+    }
+    // Confirmed questions and decisions are investigated before any goes to the author.
+    await settle(runner, judging, findings);
+    await matchProblems(runner, judging, findings);
   }
-  // Confirmed questions and decisions are investigated before any goes to the author.
-  await settle(runner, judging, findings);
-  await matchProblems(runner, judging, findings);
 
   await refreshHead(ws);
   ws.elapsedSeconds = Math.round((performance.now() - started) / 10) / 100;
-  const report = synthesize(runner, options, { ...reviewers, judge: judging }, results, findings);
+  const report = synthesize(runner, options, options.noJudge ? reviewers : { ...reviewers, judge: judging }, results, findings);
   runner.status('report written');
   console.log(`REPORT ${report}`);
   if (!Object.values(results).some(Boolean)) return 1; // nothing was reviewed: a failed run, not a partial review

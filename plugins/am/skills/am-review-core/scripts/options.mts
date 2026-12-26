@@ -23,7 +23,10 @@ export const flags = (env: NodeJS.ProcessEnv = process.env): Flag[] => [
   { name: 'code-review', value: 'WHICH', choices: ['auto', 'builtin', 'own'], default: env.PR_REVIEW_CODE_REVIEW || 'auto',
     help: "auto: the agent's own code reviewer where that is its default (Claude's /code-review), else the pipeline's. builtin: the agent's " +
       "own whenever it has one (also codex exec review). own: always the pipeline's. A failed one is replaced by the pipeline's. Default: auto." },
-  { name: 'only', value: 'REVIEWER', choices: ['intent', 'code'], help: 'Run only one reviewer.' },
+  { name: 'only', value: 'REVIEWER', choices: ['intent', 'code', 'external'], help: 'Run only one reviewer. external: no reviewer, only ' +
+    'the judge on the review given with --external.' },
+  { name: 'no-judge', help: 'With --only intent or --only code: do not judge the findings. The report lists them as not verified and ' +
+    'gives no answer.' },
   { name: 'parallel', default: !['', '0', 'false'].includes(env.PR_REVIEW_PARALLEL ?? ''), help: 'Start the intent and code reviewers ' +
     'together: faster, but always pays for the code review. Default: intent first, and the code review is skipped when a confirmed, ' +
     'high-impact scope, broken-premise or violation finding shows the change is wrong, or when the intent review or its judge fails.' },
@@ -56,7 +59,7 @@ export const flags = (env: NodeJS.ProcessEnv = process.env): Flag[] => [
 export type Options = {
   target?: string; base?: string; reviewModel?: string; judgeModel?: string; effort?: string; head?: string; committedOnly: boolean;
   remote: string; agent: string; intentAgent?: string; codeAgent?: string; judgeAgent?: string; checkAgent?: string;
-  codeReview: 'auto' | 'builtin' | 'own'; only?: 'intent' | 'code'; parallel: boolean; external?: string; rounds: number; judgeBatch: number;
+  codeReview: 'auto' | 'builtin' | 'own'; only?: 'intent' | 'code' | 'external'; noJudge: boolean; parallel: boolean; external?: string; rounds: number; judgeBatch: number;
   description?: string; timeout: number; maxTime: number; retries: number; maxParts: number; includeGenerated: boolean; workdir?: string;
   keepSnapshots: boolean; prepareOnly: boolean; contextSource: string[]; noAutoContext: boolean; postReport?: string; approvedHead?: string;
   allowIncomplete: boolean; stageSettings: Record<'review' | 'judge', { model: string | null; effort: string | null }> };
@@ -95,6 +98,8 @@ export function parse(args: string[]): Options | null {
     if (f.number && !/^[+-]?\d+$/.test(value as string)) fail(`--${f.name} must be a whole number`);
     options[f.name.replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase())] = f.number ? Number(value) : value;
   }
+  if (options.only === 'external' && !options.external) fail('--only external needs the review to judge: --external FILE');
+  if (options.noJudge && options.only !== 'intent' && options.only !== 'code') fail('--no-judge needs --only intent or --only code');
   const stage = (model: unknown) => ({ model: model ?? null, effort: options.effort ?? null });
   options.stageSettings = { review: stage(options.reviewModel), judge: stage(options.judgeModel) };
   return options as Options;

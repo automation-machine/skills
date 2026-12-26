@@ -146,3 +146,40 @@ test('a wrong agent is reported before the review starts', async t => {
     assert.doesNotMatch(stderr, /\n +at /);
   }
 });
+
+test('one part alone answers for itself, and without a judge there is no answer', async t => {
+  const { review } = pipeline(t), headline = (work: { text(name: string): string }) => /^\*\*(.+)\*\*$/m.exec(work.text('report.md'))![1];
+  const passed = await review(['--only', 'intent'], { mock: { EMPTY: '1' } }), final = passed.json('final.json');
+  assert.deepEqual([final.review_passed, final.approvable, final.judged], [true, false, true]);
+  assert.equal(final.approval_recommendation, headline(passed));
+  assert.match(headline(passed)!, /^The intent review passed: yes\. No blocking issues found\. The code review was not run, /);
+  assert.equal((await review(['--only', 'intent'], { mock: { CONFIRM_ALL: '1' } })).json('final.json').review_passed, false);
+  assert.deepEqual([(await review([], { mock: { EMPTY: '1' } })).json('final.json')].map(f => [f.review_passed, f.approvable, f.judged]), [[true, true, true]]);
+
+  // No judge: the findings are listed as they came, and nothing says that the review passed.
+  const plain = await review(['--only', 'intent', '--no-judge']), listed = plain.json('final.json');
+  assert.deepEqual([listed.review_passed, listed.approvable, listed.judged, listed.complete], [null, false, false, true]);
+  assert.deepEqual(Object.keys(listed.stages), ['intent']);
+  assert.ok(!('judge' in listed.agents) && listed.findings.length && listed.findings.every((f: Json) => f.status === 'unjudged'));
+  assert.equal(listed.approval_recommendation, headline(plain));
+  assert.match(headline(plain)!, new RegExp(`^The intent review found ${listed.findings.length} findings, not verified: no judge has checked them`));
+  assert.match(plain.text('report.md'), /^## Findings \(not verified\)$/m);
+  assert.doesNotMatch(plain.text('report.md'), /Can be approved|passed:/);
+
+  // The judge alone, on that report: no reviewer runs.
+  const judged = await review(['--only', 'external', '--external', path.join(plain.dir, 'report.md')]), checked = judged.json('final.json');
+  assert.deepEqual(Object.keys(checked.stages).filter(stage => !stage.startsWith('judge')), ['external']);
+  assert.match(headline(judged)!, /^The external review passed: (yes|no)\. .* The intent and code reviews were not run, /);
+  assert.equal(typeof checked.review_passed, 'boolean');
+});
+
+test('options that cannot work are refused before anything starts', async t => {
+  const { start } = pipeline(t), refused = async (args: string[]) => {
+    const { code, stdout, stderr } = await start(['--agent', 'mock', ...args]);
+    assert.deepEqual([code, stdout], [2, ''], stderr);
+    return stderr;
+  };
+  assert.match(await refused(['--only', 'external']), /--only external needs the review to judge: --external FILE/);
+  assert.match(await refused(['--no-judge']), /--no-judge needs --only intent or --only code/);
+  assert.match(await refused(['--only', 'external', '--external', 'x', '--no-judge']), /--no-judge needs/);
+});
