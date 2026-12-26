@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: automation-machine/skills
-          ref: 7d5d7733ff3f66b1bcdcc326f1a6dc1d43783a46 # skill version 2.3.0
+          ref: f396124667be4b960f2031c5e0d07eeee5d32c66 # skill version 2.4.0
           persist-credentials: false
           path: skill
 
@@ -64,7 +64,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           code=0
-          node ../skill/plugins/am/skills/am-pr-review/scripts/pr_review.mts "$PR" \
+          node ../skill/plugins/am/skills/am-review-core/scripts/pr_review.mts "$PR" \
             --agent claude --no-auto-context --workdir "$RUNNER_TEMP/pr-review" || code=$?
           cat "$RUNNER_TEMP"/pr-review/*/report.md >> "$GITHUB_STEP_SUMMARY" || true
           if [[ $code == 2 ]]; then
