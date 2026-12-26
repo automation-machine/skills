@@ -17,7 +17,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: plugins/pr-review/skills/pr-review
+        working-directory: plugins/am/skills/am-pr-review
     steps:
       - uses: actions/checkout@v7
         with:

@@ -101,7 +101,7 @@ test('open questions are settled before they reach the author', async t => {
   const asked = await counts('ask');
   assert.equal(asked.final.finding_counts['decision-needed'], 1);
   assert.equal(asked.final.approvable, false);
-  assert.match(asked.report, /^\*\*Can be approved: no\. Fix the blockers and answer the 1 open question first\.\*\*$/m);
+  assert.match(asked.report, /^\*\*The intent review passed: no\. Fix the blockers and answer the 1 open question first\. The code review was not run, .*\*\*$/m);
   assert.match(asked.report, /Not settled by the available information: Mock: which transport is deployed/);
   // Without a confirmed question, no agent is started for it.
   assert.ok(!(await review(['--only', 'code'], { mock: { CONFIRM_ALL: '1' } })).has('inputs/judge-settle.json'));
@@ -118,7 +118,7 @@ test('open questions are settled before they reach the author', async t => {
     const { final, report } = await counts('change', 2, more);
     assert.deepEqual([final.finding_counts['decision-needed'], final.stages['judge-settle'], final.approvable], [1, 'failed', false], JSON.stringify(more));
     assert.ok(final.incomplete_reasons.includes('judge-settle failed'));
-    assert.match(report, /^\*\*Can be approved: no\. The review is incomplete\. Fix the blockers and answer the 1 open question first\.\*\*$/m);
+    assert.match(report, /^\*\*The intent review passed: no\. The review is incomplete\. Fix the blockers and answer the 1 open question first\. The code review was not run, .*\*\*$/m);
   }
 });
 

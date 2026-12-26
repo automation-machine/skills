@@ -1,13 +1,13 @@
 ---
-name: pr-review
+name: am-pr-review
 metadata:
-  version: "2.2.2"
+  version: "2.3.0"
   category: Coding
 compatibility: Requires Node.js 24.12+, git, and a signed-in agent CLI (an up-to-date Claude Code, Codex CLI, GitHub Copilot CLI or OpenCode 2). Pull requests also need gh. Claude Code on Linux and WSL also needs bubblewrap and socat; on Windows it needs Git for Windows. Needs network access.
-description: Intent-aware review of a pull request or of local changes, with independent reviewers and a blinded judge, each in a fresh agent process. Checks intent, architecture, evidence and documentation alongside correctness, security and maintainability. Use when the user explicitly asks for /pr-review or $pr-review. With a PR number or URL it reviews that PR; without one it reviews the local working tree, including uncommitted changes, against the default branch.
+description: Intent-aware review of a pull request or of local changes, with independent reviewers and a blinded judge, each in a fresh agent process. Checks intent, architecture, evidence and documentation alongside correctness, security and maintainability. Use when the user explicitly asks for /am-pr-review or $am-pr-review. With a PR number or URL it reviews that PR; without one it reviews the local working tree, including uncommitted changes, against the default branch.
 ---
 
-# /pr-review
+# /am-pr-review
 
 This skill starts a pipeline in which every stage is a new agent process: an intent reviewer, a code reviewer, a judge that tries to refute every finding, one rebuttal round, and a stage that settles open questions from the available information before any goes to the author. Fixed rules turn the result into a report, and a human decides what to merge. `README.md` next to this file explains the design and every option.
 
@@ -29,6 +29,7 @@ Arguments: `$ARGUMENTS`. If that appears literally as `$ARGUMENTS`, take them fr
 | Another local branch | `--head <branch>` |
 | A GitHub pull request | `<number>` or the PR URL |
 | Another agent for one stage | `--intent-agent`, `--code-agent` or `--judge-agent <name>` |
+| Only the intent review, or only the code review | `--only intent` or `--only code` (the am-intent-review and am-code-review skills do this) |
 | Check another review's findings | `--external <file with that review>` |
 | The pipeline's own code reviewer instead of Claude's `/code-review` | `--code-review own` |
 | Fewer or more code reviewers for a very large change | `--max-parts <n>` (default 8; each one costs a full code review) |
@@ -53,7 +54,7 @@ Repositories that the change refers to are read automatically, as temporary copi
 
 ## Present the result
 
-Present `report.md` once, as it is: first its answer to whether the change can be approved ("Can be approved: yes" or "no", with the remark), then the counts, and then what to fix and why, in the report's order. Do not add stage summaries or an account of the process.
+Present `report.md` once, as it is: first its answer to whether the change can be approved ("Can be approved: yes" or "no", with the remark; with `--only`, whether that one review passed), then the counts, and then what to fix and why, in the report's order. Do not add stage summaries or an account of the process.
 
 - Keep an incomplete status, unverified serious concerns and limitations visible.
 - A question for the author is one that the available information could not settle. Present each with its question, why it matters, the numbered options with pros and cons, the recommendation, and which information is missing. Leave out the folded detail unless the user asks.

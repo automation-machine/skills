@@ -23,7 +23,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: plugins/pr-review/skills/pr-review
+        working-directory: plugins/am/skills/am-pr-review
     steps:
       - uses: actions/checkout@v7
         with:
@@ -48,4 +48,4 @@ jobs:
         run: |
           echo '{}' > "$RUNNER_TEMP/package.json"
           npm install --prefix "$RUNNER_TEMP" --no-audit --no-fund typescript@5.9 @types/node@24
-          "$RUNNER_TEMP/node_modules/.bin/tsc" -p plugins/pr-review/skills/pr-review --typeRoots "$RUNNER_TEMP/node_modules/@types"
+          "$RUNNER_TEMP/node_modules/.bin/tsc" -p plugins/am/skills/am-pr-review --typeRoots "$RUNNER_TEMP/node_modules/@types"

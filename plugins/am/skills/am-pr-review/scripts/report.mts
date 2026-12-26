@@ -113,18 +113,26 @@ export type Groups = Record<Disposition, Json[]>;
 /**
  * The one headline, shared by report.md and final.json: yes or no, then the remark.
  *
- * An approval reached despite gaps the reviewers judged around says so, so the gaps cannot be missed.
+ * An approval reached despite gaps the reviewers judged around says so, so the gaps cannot be missed. One reviewer alone
+ * (--only) answers for its own review, never for the change as a whole.
  */
 export function approvalRecommendation(groups: Groups, incomplete: string[], only?: string, limitations: string[] = []): string {
-  let { approvable, remark } = approval(groups, incomplete, only);
+  let { passed, remark } = approval(groups, incomplete, only);
   if (incomplete.length && !remark.startsWith('The review is incomplete')) remark = `The review is incomplete. ${remark}`;
-  else if (limitations.length && approvable) remark += ' Limitations apply; see below.';
-  return `Can be approved: ${approvable ? 'yes' : 'no'}. ${remark}`;
+  else if (limitations.length && passed) remark += ' Limitations apply; see below.';
+  if (!only) return `Can be approved: ${passed ? 'yes' : 'no'}. ${remark}`;
+  return `The ${only} review passed: ${passed ? 'yes' : 'no'}. ${remark} The ${only === 'intent' ? 'code' : 'intent'} review was not run, ` +
+    'so this does not say whether the change can be approved.';
 }
 
-/** Whether the change can be approved, and the remark that goes with the answer. */
-export function approval(groups: Groups, incomplete: string[], only?: string): { approvable: boolean; remark: string } {
-  const no = (remark: string) => ({ approvable: false, remark }), yes = (remark: string) => ({ approvable: true, remark });
+/**
+ * Whether what was reviewed passed, whether the change can be approved, and the remark that goes with the answer.
+ *
+ * The two differ only with one reviewer alone: its review can pass, but the change cannot be approved on it.
+ */
+export function approval(groups: Groups, incomplete: string[], only?: string): { approvable: boolean; passed: boolean; remark: string } {
+  const no = (remark: string) => ({ approvable: false, passed: false, remark });
+  const yes = (remark: string) => ({ approvable: !only, passed: true, remark });
   const questions = groups['decision-needed'].length, ask = `${questions} open question${questions === 1 ? '' : 's'}`;
   if (groups.blocking.length) return no(`Fix the blockers${questions ? ` and answer the ${ask}` : ''} first.`);
   if (questions) return no(`The author must answer ${ask} first: the available information does not settle ${questions === 1 ? 'it' : 'them'}.`);
@@ -132,7 +140,6 @@ export function approval(groups: Groups, incomplete: string[], only?: string): {
   if (groups.noted.some(f => f.status !== 'confirmed' && ['high', 'critical'].includes(f.impact))) {
     return no('Verify the serious unverified concerns first.');
   }
-  if (only) return no(`Only the ${only} review was run.`);
   if (groups['should-fix'].length) return yes('Nonblocking issues remain.');
   return yes(groups.optional.length ? 'Only optional nits remain.' : 'No blocking issues found.');
 }
@@ -281,6 +288,7 @@ export function synthesize(runner: Runner, options: Options, reviewers: Record<s
     agents: reviewers, code_review: ws.codeMode, cli_versions: ws.versions, rounds: options.rounds,
     approval_recommendation: approvalRecommendation(groups, ws.incomplete, options.only, limitations),
     approvable: approval(groups, ws.incomplete, options.only).approvable,
+    review_passed: approval(groups, ws.incomplete, options.only).passed,
     finding_counts: Object.fromEntries(DISPOSITIONS.map(d => [d, groups[d].length])),
     warnings: ws.warnings, events: runner.events, results, findings,
   }));

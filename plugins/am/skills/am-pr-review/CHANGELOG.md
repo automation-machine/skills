@@ -1,6 +1,12 @@
-# Changelog of pr-review
+# Changelog of am-pr-review
 
 What each version changes for those who use the skill. The first number goes up when something you have set up may stop working.
+
+## 2.3.0 (2026-12-26)
+
+- The skill is now named am-pr-review, in the plugin `am` (Automation Machine): invoke `/am-pr-review` or `$am-pr-review`. Remove an installed pr-review and install am-pr-review; a workflow must use the path `plugins/am/skills/am-pr-review`. The script, its options, the `PR_REVIEW_*` variables and `~/.config/pr-review` are unchanged.
+- Two new skills run one review on its own, with the judge and the settle stage: am-intent-review and am-code-review. They start am-pr-review with `--only`, so it must be installed beside them.
+- With `--only`, the headline answers for that review: "The intent review passed: yes" or "no", with the usual remark, and says that the other review was not run. Before, it was always "Can be approved: no. Only the intent review was run." `final.json` has the answer as `review_passed`; `approvable` stays false.
 
 ## 2.2.2 (2026-12-25)
 

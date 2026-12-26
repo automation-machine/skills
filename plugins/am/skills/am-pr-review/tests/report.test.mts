@@ -34,7 +34,12 @@ test('the headline', () => {
     // The README's table has every remark; a count is written out there.
     if (!/\d/.test(remark)) assert.ok(README.includes(remark), remark);
   }
-  assert.equal(approvalRecommendation(groups({ optional: one }), [], 'code'), 'Can be approved: no. Only the code review was run.');
+  // One reviewer alone answers for its own review: it can pass, but the change is not approvable on it.
+  const alone = ' review was not run, so this does not say whether the change can be approved.';
+  assert.equal(approvalRecommendation(groups({ optional: one }), [], 'code'), 'The code review passed: yes. Only optional nits remain. The intent' + alone);
+  assert.equal(approvalRecommendation(groups({ blocking: one }), [], 'intent'), 'The intent review passed: no. Fix the blockers first. The code' + alone);
+  assert.deepEqual(approval(groups(), [], 'intent'), { approvable: false, passed: true, remark: 'No blocking issues found.' });
+  assert.ok(README.includes('The intent review passed: yes') && README.includes(alone.trim()));
   assert.match(renderReport('T', 'abc', groups(), [], ['gap']), /^\*\*Can be approved: yes\. No blocking issues found\. Limitations apply; see below\.\*\*$/m);
 });
 

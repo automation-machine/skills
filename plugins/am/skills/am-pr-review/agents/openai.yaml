@@ -6,11 +6,11 @@ policy:
   - api
   - atlas
 interface:
-  display_name: pr review
+  display_name: am pr review
   short_description: Intent-aware review of a pull request or of local changes, with
     independent reviewers and a blinded judge, each in a fresh agent process. Checks
     intent, architecture, evidence and documentation alongside correctness, security
-    and maintainability. Use when the user explicitly asks for /pr-review or $pr-review.
+    and maintainability. Use when the user explicitly asks for /am-pr-review or $am-pr-review.
     With a PR number
     or URL it reviews that PR; without one it reviews the local working tree, including
     uncommitted changes, against the default branch.

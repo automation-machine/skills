@@ -4,8 +4,8 @@
   "owner": { "name": "Automation Machine" },
   "plugins": [
     {
-      "name": "pr-review",
-      "source": "./plugins/pr-review",
+      "name": "am",
+      "source": "./plugins/am",
       "description": "Intent-aware review of pull requests and local changes"
     }
   ]

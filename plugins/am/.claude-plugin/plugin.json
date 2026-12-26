@@ -1,5 +1,5 @@
 {
-  "name": "pr-review",
+  "name": "am",
   "description": "Intent-aware review of pull requests and local changes, with independent reviewers and a blinded judge",
   "author": { "name": "Flemming N. Larsen" },
   "repository": "https://github.com/automation-machine/skills",

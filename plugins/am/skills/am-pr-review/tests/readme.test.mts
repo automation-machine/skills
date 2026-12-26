@@ -115,3 +115,17 @@ test('every option in a flow exists', () => {
   assert.deepEqual([...named].filter(name => !known.some(f => `--${f.name}` === name)), []);
   assert.ok(known.find(f => f.name === 'code-review')!.choices!.includes('builtin'));
 });
+
+test('the skills for one review start this program with an option it has, and carry its version', () => {
+  const skill = (name: string) => read(path.join(SKILL_DIR, '..', name, 'SKILL.md'));
+  const version = (text: string) => /^  version: "(.+)"$/m.exec(text)![1];
+  const choices = flags({}).find(f => f.name === 'only')!.choices!;
+  for (const only of ['intent', 'code']) {
+    const text = skill(`am-${only}-review`);
+    assert.ok(choices.includes(only));
+    assert.match(text, new RegExp(`^name: am-${only}-review$`, 'm'));
+    assert.ok(text.includes(`\`--only ${only}\``) && text.includes('../am-pr-review/SKILL.md'));
+    assert.equal(version(text), version(skill('am-pr-review')));
+    assert.ok(text.includes(`The ${only} review passed: yes`));
+  }
+});

@@ -1,0 +1,10 @@
+policy:
+  allow_implicit_invocation: false
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+interface:
+  display_name: am intent review
+  short_description: Intent review of a pull request or of local changes on its own, with a blinded judge. Use when the user explicitly asks for /am-intent-review or $am-intent-review.

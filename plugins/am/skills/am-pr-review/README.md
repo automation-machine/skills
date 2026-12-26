@@ -116,20 +116,20 @@ The rules are in the [reviewer output contract](prompts/reviewer-output.md) (ans
 
 ## Install and run
 
-Install from the [marketplace](../../../../README.md#install), or copy this folder into your personal skills directory and link it where each CLI looks for skills. From the repository root:
+Install from the [marketplace](../../../../README.md#install) or with the skills CLI described there, or copy this folder into your personal skills directory and link it where each CLI looks for skills. From the repository root:
 
 ```sh
-cp -r plugins/pr-review/skills/pr-review ~/.agents/skills/pr-review   # Codex reads ~/.agents/skills
-ln -s ~/.agents/skills/pr-review ~/.claude/skills/pr-review           # Claude Code
+cp -r plugins/am/skills/am-pr-review ~/.agents/skills/am-pr-review   # Codex reads ~/.agents/skills
+ln -s ~/.agents/skills/am-pr-review ~/.claude/skills/am-pr-review           # Claude Code
 ```
 
-The skill lives in your personal directory, not in the repository under review, so a pull request cannot change the reviewer's own instructions. Below, `<skill-dir>` is the installed directory, for example `~/.agents/skills/pr-review`. A plugin install puts it under the CLI's plugin cache instead. Start a new CLI session if the skill is not discovered.
+The skill lives in your personal directory, not in the repository under review, so a pull request cannot change the reviewer's own instructions. Below, `<skill-dir>` is the installed directory, for example `~/.agents/skills/am-pr-review`. A plugin install puts it under the CLI's plugin cache instead. Start a new CLI session if the skill is not discovered.
 
 ```sh
 node <skill-dir>/scripts/pr_review.mts --help
 ```
 
-From a repository, invoke `/pr-review` (Claude Code, Copilot CLI, OpenCode), `$pr-review` (Codex), or run the script:
+From a repository, invoke `/am-pr-review` (Claude Code, Copilot CLI, OpenCode), `$am-pr-review` (Codex), or run the script:
 
 ```sh
 node <skill-dir>/scripts/pr_review.mts 123 --agent codex
@@ -206,10 +206,11 @@ The headline answers one question, "Can be approved: yes" or "Can be approved: n
 | Questions the available information does not settle | Can be approved: no. The author must answer them first. |
 | Incomplete review | Can be approved: no. The review is incomplete. |
 | Unverified high or critical concern | Can be approved: no. Verify the serious unverified concerns first. |
-| Only one review lens selected (`--only`) | Can be approved: no. Only that review was run. |
 | Medium-impact issues, possibly with nits | Can be approved: yes. Nonblocking issues remain. |
 | Only low-impact nits | Can be approved: yes. Only optional nits remain. |
 | No blocking issues | Can be approved: yes. No blocking issues found. |
+
+With one reviewer alone (`--only intent` or `--only code`, which is what the am-intent-review and am-code-review skills run), the headline answers for that review and not for the change: "The intent review passed: yes. No blocking issues found. The code review was not run, so this does not say whether the change can be approved." The remarks are those of the table. `final.json` then has `approvable: false`, and the review's own answer as `review_passed`.
 | Any yes above, with limitations | The same, followed by "Limitations apply; see below." |
 
 A confirmed question or decision does not go straight to the author. The settle stage, one fresh agent with the judge's model, first looks for the answer in the available information: accepted decisions and specifications, repository rules, the description, the code and its history. The reviewer's recommendation counts only when that evidence supports it. A settled question that requires a change becomes an ordinary finding with the answer and its evidence, and blocks or not by its impact. One that needs no change is listed as settled and does not hold approval. Only a question that the available information cannot answer, or a choice that belongs to the people responsible, is passed to the author with the missing information named, and then the answer is no. A failed settle stage leaves its questions with the author and the review incomplete.
@@ -362,7 +363,7 @@ On an [MXC-compatible Windows host](https://learn.chatgpt.com/docs/windows/windo
 $previousReviewArgs = $env:PR_REVIEW_CODEX_ARGS
 try {
     $env:PR_REVIEW_CODEX_ARGS = '--ignore-user-config --ignore-rules --ephemeral -c sandbox_mode="read-only" -c windows.sandbox="mxc" -c approval_policy="never"'
-    node "$HOME/.agents/skills/pr-review/scripts/pr_review.mts" 294 --agent codex
+    node "$HOME/.agents/skills/am-pr-review/scripts/pr_review.mts" 294 --agent codex
 } finally {
     $env:PR_REVIEW_CODEX_ARGS = $previousReviewArgs
 }
@@ -447,7 +448,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           code=0
-          node ../skill/plugins/pr-review/skills/pr-review/scripts/pr_review.mts "$PR" \
+          node ../skill/plugins/am/skills/am-pr-review/scripts/pr_review.mts "$PR" \
             --agent claude --no-auto-context --workdir "$RUNNER_TEMP/pr-review" || code=$?
           cat "$RUNNER_TEMP"/pr-review/*/report.md >> "$GITHUB_STEP_SUMMARY" || true
           if [[ $code == 2 ]]; then
